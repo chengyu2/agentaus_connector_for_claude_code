@@ -1,6 +1,6 @@
 """Compensation applied to Agentaus turns only.
 
-Agentaus is a general-purpose assistant with a 131k window, driven here by a system
+Agentaus is a general-purpose assistant, driven here by a system
 prompt written for a much stronger agentic model. The gap shows up in specific,
 repeatable ways rather than as vague "worse output":
 
@@ -2092,7 +2092,7 @@ HELD_BACK_TOOLS = {
 # MCP tools are never hidden on principle - they are the user's own - but measured on an
 # account with the claude.ai Slack and Docs connectors attached, they were 85 KB of the
 # 112 KB still sent after focus: ~28,000 tokens a call, which compaction cannot touch. A
-# long ultracode session then overflowed the 131k window with only 78 KB of conversation,
+# long ultracode session then overflowed the window (then much smaller) with only 78 KB of conversation,
 # and every retry failed the same way. Over this budget, a server the user has not named
 # and the conversation has not used is held back, largest first.
 _TOOL_BUDGET_BYTES = 40_000

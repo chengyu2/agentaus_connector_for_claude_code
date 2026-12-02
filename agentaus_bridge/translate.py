@@ -533,7 +533,7 @@ def as_sent(value: Any) -> Any:
 
 def estimate_request_tokens(body: dict) -> int:
     # Images counted as the note Agentaus receives, not their base64: one screenshot's
-    # base64 alone can estimate past the whole 131k window and set off compaction.
+    # base64 alone can estimate past a whole window and set off compaction.
     messages = body.get("messages")
     blob = json.dumps(
         {"s": body.get("system"),

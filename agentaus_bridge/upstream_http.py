@@ -352,7 +352,8 @@ async def _post_streamed(client: httpx.AsyncClient, url: str, json_body: dict,
 # --------------------------------------------------------------------------------------
 
 # Agentaus states its own limit when a prompt overflows:
-#   "The engine prompt length 224662 exceeds the max_model_len 131072"
+#   "The engine prompt length N exceeds the max_model_len M"
+#   "This model's maximum context length is M tokens. ..."
 # so the bridge learns the number from the API instead of trusting a constant that
 # goes stale the moment Trellis Data changes the model.
 _MAX_MODEL_LEN = re.compile(r"max_model_len\s+(\d+)|maximum context length is\s+(\d+)")
@@ -381,12 +382,15 @@ def _context_limit() -> int:
     """The window to enforce.
 
     An explicitly configured AGENTAUS_MAX_INPUT_TOKENS always wins - learning a value
-    from an error must never quietly override what the operator asked for. Otherwise
-    prefer what Agentaus itself reported over the compiled-in default.
+    from an error must never quietly override what the operator asked for. Otherwise a
+    window Agentaus reported can only LOWER the configured one: the default sits below
+    Agentaus's real limit on purpose, for headroom, and one overflow error stating that
+    real limit must not quietly spend the headroom.
     """
-    if settings.max_input_tokens_is_explicit:
-        return settings.agentaus_max_input_tokens
-    return _learned_limit or settings.agentaus_max_input_tokens
+    configured = settings.agentaus_max_input_tokens
+    if settings.max_input_tokens_is_explicit or not _learned_limit:
+        return configured
+    return min(_learned_limit, configured)
 
 
 def _agentaus_error_text(err: dict) -> str:

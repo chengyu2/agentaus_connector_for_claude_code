@@ -97,7 +97,7 @@ held back, largest first.
 
 The budget exists because connectors are large. With the claude.ai Slack and Docs
 connectors attached, MCP schemas were 85 KB of every call, about 28,000 tokens that
-compaction cannot touch, and a long session overflowed the 131k window with only 78 KB of
+compaction cannot touch, and a long session overflowed the window (then much smaller) with only 78 KB of
 conversation. If a server you need is being held back, name it in your request. The code
 is `_TOOL_BUDGET_BYTES` in `agentaus_bridge/augment.py`.
 

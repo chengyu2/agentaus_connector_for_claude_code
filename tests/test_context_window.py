@@ -37,6 +37,13 @@ def _agentaus_window() -> int:
 
 PS_LAUNCHER = REPO / "scripts" / "claude-agentaus.ps1"
 PWSH = shutil.which("pwsh")
+# Invoke-RestMethod stand-in for the bridge's /healthz: reports $env:STUB_WINDOW as the
+# window (the configured default when unset), and no window at all when it is "none".
+PS_HEALTH_STUB = (
+    "function global:Invoke-RestMethod { if ($env:STUB_WINDOW -eq 'none') { "
+    "[pscustomobject]@{status='ok'} } else { $w = if ($env:STUB_WINDOW) { $env:STUB_WINDOW } "
+    f"else {{ '{_agentaus_window()}' }}; [pscustomobject]@{{status='ok'; context_limit=[int64]$w}} }} }}; "
+)
 
 
 class _LauncherCases:
@@ -54,7 +61,11 @@ class _LauncherCases:
         self.project = self.tmp / "project"
         for d in (self.bin, self.home, self.project):
             d.mkdir()
-        (self.bin / "curl").write_text("#!/bin/sh\nexit 0\n")
+        # The bridge's /healthz, reporting STUB_WINDOW as its window (left out when "none").
+        (self.bin / "curl").write_text(
+            '#!/bin/sh\n'
+            'if [ "${STUB_WINDOW-}" = none ]; then echo \'{"status":"ok"}\'; exit 0; fi\n'
+            f'printf \'{{"status":"ok","context_limit": %s}}\\n\' "${{STUB_WINDOW-{_agentaus_window()}}}"\n')
         (self.bin / "claude").write_text(f'#!/bin/sh\nprintf "CTX=%s\\n" "${{{KEY}-UNSET}}"\n')
         for f in self.bin.iterdir():
             f.chmod(0o755)
@@ -116,6 +127,15 @@ class _LauncherCases:
         out, _ = self.launch(CLAUDE_CONFIG_DIR=str(config))
         self.assertEqual(out, "UNSET")
 
+    def test_the_window_comes_from_the_bridge(self):
+        out, _ = self.launch(STUB_WINDOW="123456")
+        self.assertEqual(out, "123456")
+
+    def test_left_out_when_the_bridge_does_not_report_it(self):
+        out, printed = self.launch(STUB_WINDOW="none")
+        self.assertEqual(out, "UNSET")
+        self.assertIn("did not report its context window", printed)
+
     def test_a_value_the_user_set_wins(self):
         out, _ = self.launch(**{KEY: "100000"})
         self.assertEqual(out, "100000")
@@ -161,10 +181,13 @@ class LauncherSetsTheWindowForItsOwnSession(_LauncherCases, unittest.TestCase):
     def command(self) -> list[str]:
         return ["bash", str(LAUNCHER)]
 
-    def test_powershell_launcher_uses_the_same_window(self):
-        text = (REPO / "scripts" / "claude-agentaus.ps1").read_text(encoding="utf-8")
-        self.assertIn(f'$env:{KEY} = "{_agentaus_window()}"', text)
-        self.assertIn("Test-CompactDisabled", text)
+    def test_no_launcher_writes_the_window_itself(self):
+        # The window is configured once, in agentaus_bridge/config.py, and the launchers
+        # read it from /healthz. One that repeats the number drifts the day it changes.
+        for name in ("claude-agentaus.sh", "claude-agentaus.ps1"):
+            text = (REPO / "scripts" / name).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\b\d{5,}\b", name)
+            self.assertIn("context_limit", text, name)
 
 
 @unittest.skipIf(PWSH is None or os.name == "nt", "needs pwsh with sh-script stand-ins")
@@ -174,13 +197,13 @@ class PowerShellLauncherSetsTheWindowForItsOwnSession(_LauncherCases, unittest.T
     def command(self) -> list[str]:
         script = str(PS_LAUNCHER).replace("'", "''")
         return [PWSH, "-NoProfile", "-NonInteractive", "-Command",
-                f"function global:Invoke-RestMethod {{ }}; & '{script}'; exit $LASTEXITCODE"]
+                PS_HEALTH_STUB + f"& '{script}'; exit $LASTEXITCODE"]
 
     def test_the_shell_gets_its_variables_back(self):
         script = str(PS_LAUNCHER).replace("'", "''")
         done = subprocess.run(
             [PWSH, "-NoProfile", "-NonInteractive", "-Command",
-             f"function global:Invoke-RestMethod {{ }}; & '{script}' | Out-Null; "
+             PS_HEALTH_STUB + f"& '{script}' | Out-Null; "
              f"'AFTER=' + [string]$env:{KEY} + '|' + [string]$env:ANTHROPIC_BASE_URL"],
             cwd=self.project, capture_output=True, text=True, timeout=60,
             env={"PATH": f"{self.bin}{os.pathsep}/usr/local/bin{os.pathsep}/usr/bin{os.pathsep}/bin",

@@ -9,6 +9,17 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+# The context window the bridge works to, in tokens (prompt plus reply). THE ONE PLACE
+# this number is written: the bridge enforces it, /healthz reports it as `context_limit`,
+# and scripts/claude-agentaus.sh and .ps1 read it from there to tell Claude Code. Docs
+# name the setting, not the number. Change it here (or per machine with
+# AGENTAUS_MAX_INPUT_TOKENS) and everything follows.
+#
+# Agentaus itself accepts 1,048,576 (measured 2 Dec 2026: "This model's maximum context
+# length is 1048576 tokens"). 900,000 keeps ~148k of headroom for the token estimate
+# being off and for the reply.
+AGENTAUS_CONTEXT_WINDOW = 900_000
+
 
 def _bool(name: str, default: bool) -> bool:
     raw = os.environ.get(name)
@@ -226,17 +237,18 @@ class Settings:
     )
 
     # --- Agentaus context window ---------------------------------------------------
-    # Agentaus rejects anything over max_model_len with:
-    #   "The engine prompt length N exceeds the max_model_len 131072"
+    # Agentaus rejects anything over its window with:
+    #   "The engine prompt length N exceeds the max_model_len M", or
+    #   "This model's maximum context length is M tokens. ..."
     # and - when streaming - reports it as HTTP 200 with the error inside the SSE
     # body, which is easy to mistake for an empty reply.
     #
-    # This default lives in CODE, not .env, on purpose: it is a property of the
-    # Agentaus model rather than a user preference, so a fresh clone with no .env
-    # (or an .env someone trimmed) still gets the correct limit. The env var is an
-    # escape hatch for when Trellis Data changes the window.
+    # The default is AGENTAUS_CONTEXT_WINDOW above, in CODE rather than .env on purpose:
+    # it is a property of the Agentaus model rather than a user preference, so a fresh
+    # clone with no .env (or an .env someone trimmed) still gets the correct limit. The
+    # env var is an escape hatch for one machine.
     agentaus_max_input_tokens: int = field(
-        default_factory=lambda: _int("AGENTAUS_MAX_INPUT_TOKENS", 131072)
+        default_factory=lambda: _int("AGENTAUS_MAX_INPUT_TOKENS", AGENTAUS_CONTEXT_WINDOW)
     )
     # Whether the operator set the window explicitly. If they did, a value the bridge
     # later learns from an Agentaus error must not silently override their choice.
@@ -495,7 +507,7 @@ class Settings:
     agentaus_tool_ledger_limit: int = field(
         default_factory=lambda: _int("AGENTAUS_TOOL_LEDGER_LIMIT", 40)
     )
-    # Tokens of file content per search call. Agentaus has a 131k window and a helper
+    # Tokens of file content per search call. Agentaus's window is large and a helper
     # call carries no system prompt, so most of that window was going unused - and the
     # cost of NOT using it is not latency, it is call volume. Measured on an 89,579-token
     # tender document, searching for facts known to be in it:

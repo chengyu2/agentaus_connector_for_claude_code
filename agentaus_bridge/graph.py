@@ -825,7 +825,7 @@ def focus(body: dict) -> tuple[dict, list]:
 
 # The most of one tool result a graph subagent's conversation keeps. Measured: graph
 # subagents printed whole spreadsheets and PDFs into their own context, 108 requests ran
-# past the 131k window, and each backup agent did the same thing again.
+# past the window (then much smaller), and each backup agent did the same thing again.
 RESULT_CHARS = 16_000
 
 

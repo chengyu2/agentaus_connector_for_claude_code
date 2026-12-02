@@ -174,7 +174,7 @@ def bridge_env(port: int) -> dict[str, str]:
     # Deliberately without CLAUDE_CODE_MAX_CONTEXT_TOKENS, although Claude Code assumes a
     # 1M-token window for the unrecognised id `agentaus`. When DISABLE_COMPACT is set
     # (now, or later, in any settings file or the shell), Claude Code 2.1.330 applies that
-    # variable to every model, so writing it here would cap Opus and Sonnet at 131,072 in
+    # variable to every model, so writing it here would cap Opus and Sonnet at Agentaus's window in
     # every session this file covers. Claude Code has no per-model setting for it, so only
     # scripts/claude-agentaus.sh and .ps1 set it, for the session they launch. The bridge
     # still trims a conversation that outgrows Agentaus's window (AGENTAUS_AUTO_TRIM).

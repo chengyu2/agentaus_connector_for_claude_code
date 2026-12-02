@@ -24,11 +24,18 @@ if ($env:BRIDGE_URL) {
 }
 
 try {
-    Invoke-RestMethod -Uri "$BridgeUrl/healthz" -TimeoutSec 3 | Out-Null
+    $Health = Invoke-RestMethod -Uri "$BridgeUrl/healthz" -TimeoutSec 3
 } catch {
     Write-Host "The bridge is not answering on $BridgeUrl." -ForegroundColor Red
     Write-Host "Start it first:  .\scripts\start-bridge.ps1" -ForegroundColor Yellow
     exit 1
+}
+# The window the bridge works to. It is configured in one place,
+# agentaus_bridge/config.py (AGENTAUS_CONTEXT_WINDOW), and read from the running bridge
+# rather than written here, so the two cannot drift apart.
+$AgentausWindow = 0
+if ($null -ne $Health -and $null -ne $Health.context_limit) {
+    $AgentausWindow = [int64]$Health.context_limit
 }
 
 # Remember the previous values so they can be restored, even if `claude` is interrupted.
@@ -45,9 +52,9 @@ $env:ANTHROPIC_CUSTOM_MODEL_OPTION = "agentaus"
 $env:ANTHROPIC_CUSTOM_MODEL_OPTION_NAME = "Agentaus (Trellis Data)"
 $env:ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION = "Sovereign Australian model, served via the local Agentaus bridge"
 # Claude Code does not recognise the id `agentaus` and would assume a 1M-token window,
-# compacting long after Agentaus's 131,072-token limit. CLAUDE_CODE_MAX_CONTEXT_TOKENS
+# compacting later than the bridge's window allows. CLAUDE_CODE_MAX_CONTEXT_TOKENS
 # corrects that for unrecognised ids only - unless DISABLE_COMPACT is set, when Claude Code
-# applies it to every model and Opus or Sonnet would stop at 131,072 too. So it is set here,
+# applies it to every model and Opus or Sonnet would stop at Agentaus's window too. So it is set here,
 # for this one session, never in a settings file, and left out when DISABLE_COMPACT is set
 # in the shell or named in a settings file the session reads. A value you set yourself wins.
 #
@@ -92,10 +99,13 @@ function Test-CompactDisabled {
 }
 if (-not $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS) {
     if (Test-CompactDisabled) {
-        Write-Host ("DISABLE_COMPACT is set, so Claude Code is not told Agentaus's 131,072-token window " +
+        Write-Host ("DISABLE_COMPACT is set, so Claude Code is not told Agentaus's context window " +
                     "(it would cap Claude models too); the bridge trims long Agentaus conversations instead.") -ForegroundColor Yellow
+    } elseif ($AgentausWindow -le 0) {
+        Write-Host ("The bridge did not report its context window (update and restart it), so Claude Code " +
+                    "is not told it; the bridge trims long Agentaus conversations instead.") -ForegroundColor Yellow
     } else {
-        $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "131072"
+        $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = [string]$AgentausWindow
     }
 }
 

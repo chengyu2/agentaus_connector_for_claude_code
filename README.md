@@ -353,14 +353,15 @@ bridge on another port, pass it as flag settings, which outrank the settings fil
 ### Agentaus's context window, and why the settings file leaves it out
 
 Claude Code does not recognise the id `agentaus`, so it assumes a 1M-token window and
-plans its auto-compact for that, long after Agentaus's 131,072-token limit.
-`CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072` corrects it, and normally applies only to ids
+plans its auto-compact for that, later than the bridge's window allows.
+`CLAUDE_CODE_MAX_CONTEXT_TOKENS` set to the bridge's window corrects it, and normally applies only to ids
 Claude Code does not recognise. But when `DISABLE_COMPACT` is set, Claude Code (checked in
 2.1.330) applies it to every model, so Opus and Sonnet would also stop at
-"Context limit reached" after 131,072 tokens. Claude Code has no setting that gives one
+"Context limit reached" at Agentaus's window. Claude Code has no setting that gives one
 model its own window, so the variable belongs only in a session meant for Agentaus:
 
-- The launchers (Option 3) set it for the session they start, and leave it out when
+- The launchers (Option 3) set it for the session they start, to the window the running
+  bridge reports as `context_limit` on `/healthz` (configured once, as `AGENTAUS_CONTEXT_WINDOW` in [agentaus_bridge/config.py](agentaus_bridge/config.py)), and leave it out when
   `DISABLE_COMPACT` is set in the shell or named in `~/.claude/settings.json`,
   `.claude/settings.json` or `.claude/settings.local.json`. They look for the local file
   where Claude Code does: in the folder you start in and, started from a subfolder of a git
@@ -374,8 +375,8 @@ model its own window, so the variable belongs only in a session meant for Agenta
 Without it, an Agentaus conversation that outgrows the window is still handled: the bridge
 compacts it itself (see [What happens when a conversation outgrows
 Agentaus](#what-happens-when-a-conversation-outgrows-agentaus)). If you never use
-`DISABLE_COMPACT`, you may add `"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "131072"` to an `env`
-block yourself, so Claude Code compacts Agentaus sessions earlier.
+`DISABLE_COMPACT`, you may add `"CLAUDE_CODE_MAX_CONTEXT_TOKENS"`, set to the bridge's
+`context_limit`, to an `env` block yourself, so Claude Code compacts Agentaus sessions earlier.
 
 ### Whichever you choose, restart afterwards
 
@@ -547,8 +548,8 @@ the opt-in on and `Workflow` deferred, Agentaus worked alone for 32 turns.
 
 ## What happens when a conversation outgrows Agentaus
 
-Agentaus' window is 131,072 tokens, prompt and reply together, against Claude's
-much larger one. Two things make the window run out sooner than you would expect: there is no
+The bridge works to a window of `AGENTAUS_CONTEXT_WINDOW` in [agentaus_bridge/config.py](agentaus_bridge/config.py), prompt and reply
+together, set a little below the most Agentaus accepts. Two things make the window run out sooner than you would expect: there is no
 prompt caching, so every turn resends the whole conversation, and Claude Code sizes its
 auto-compact against the window it assumes for a model, which it has no way to learn
 for Agentaus.
@@ -568,7 +569,7 @@ system prompt + "[earlier conversation summary] ..."   <- the compacted head
 
 ```
 WARNING agentaus-bridge: compacted 46 oldest message(s) into a summary to fit
-        the 131072-token window (~294955 -> ~54790 tokens)
+        the <window>-token window (~294955 -> ~54790 tokens)
 ```
 
 ### Why summarise rather than truncate
@@ -630,11 +631,12 @@ receiving zero bytes for over 90 seconds.
 Agentaus states its own limit when a prompt overflows:
 
 ```
-The engine prompt length 224662 exceeds the max_model_len 131072
+This model's maximum context length is 1048576 tokens. However, you requested 5 output tokens and your prompt contains at least 1048572 input tokens, ...
 ```
 
-The bridge parses that and uses it from then on, so the number stays right if Trellis
-Data changes the model. `AGENTAUS_MAX_INPUT_TOKENS` still wins when set explicitly.
+The bridge parses that and uses it from then on when it is smaller than the configured
+window, so the number stays safe if Trellis Data shrinks the model. A larger reported limit
+is ignored: the configured window sits below the real one on purpose, for headroom. `AGENTAUS_MAX_INPUT_TOKENS` still wins when set explicitly.
 Learning must never quietly override what you configured. `AGENTAUS_AUTO_TRIM=false`
 turns the whole mechanism off and restores the hard error, which is the better outcome
 on work where losing early context would be worse than failing.
@@ -1167,7 +1169,7 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_SYSTEM_PROMPT_OVERWRITE` | `true` | Replace the Agentaus persona with Claude Code's prompt |
 | `AGENTAUS_MODEL_MARKERS` | `agentaus` | Comma-separated substrings that route to Agentaus |
 | `AGENTAUS_FORCE_ALL` | `false` | Ignore the model id; send everything to Agentaus |
-| `AGENTAUS_MAX_INPUT_TOKENS` | `131072` | Agentaus' context window. Defaults in code and self-corrects from Agentaus' own error messages; `0` disables the check |
+| `AGENTAUS_MAX_INPUT_TOKENS` | `AGENTAUS_CONTEXT_WINDOW` in `config.py` | Agentaus' context window. Defaults in code and lowers itself to a smaller limit Agentaus reports in its own error messages; `0` disables the check |
 | `AGENTAUS_AUTO_TRIM` | `true` | Compact the older conversation into a summary rather than failing the turn |
 | `AGENTAUS_MAX_CONCURRENCY` | `8` | One global cap on every Agentaus call the bridge makes on its own initiative. Your own turn is never queued behind it |
 | `AGENTAUS_OFFICE_EXTRACT` | `true` | Read `.docx`, `.xlsx`, `.pptx` via LibreOffice, tables intact |
@@ -1235,7 +1237,7 @@ and `--check` (verify the credential and exit).
 | --- | --- |
 | Images and PDFs | Agentaus is text-only: its API drops image parts. Every image or PDF, whether attached, inside a tool result, in a compaction summary or in the grounding check's evidence, becomes a note saying it never reached the model, and the system prompt gains a line saying it cannot see images, so it says so instead of describing one from its name. Plain-text documents pass through as text. Screenshot-based workflows will not work. |
 | Extended thinking | Agentaus exposes no reasoning channel, so `thinking` blocks from earlier Claude turns are stripped before sending. The bridge substitutes its own: it asks Agentaus to plan the turn as a separate call and shows that plan as a thinking block. |
-| Context window | Agentaus accepts 131,072 tokens total, prompt plus reply. The bridge enforces the limit and compacts for you. See [What happens when a conversation outgrows Agentaus](#what-happens-when-a-conversation-outgrows-agentaus). |
+| Context window | The bridge works to `AGENTAUS_CONTEXT_WINDOW` in [agentaus_bridge/config.py](agentaus_bridge/config.py), prompt plus reply, a little under the most Agentaus accepts. The bridge enforces the limit and compacts for you. See [What happens when a conversation outgrows Agentaus](#what-happens-when-a-conversation-outgrows-agentaus). |
 | Prompt caching | Not supported upstream, so `cache_control` markers do nothing. Every turn resends the whole conversation, the main cost driver in long sessions. |
 | `max_tokens`, `temperature` | Accepted by Agentaus but ignored, so they are passed along without effect. |
 | Anthropic server-side tools | Web search and code execution stubs are dropped; the bridge replaces `WebSearch` with `agentaus_web_search`. `WebFetch` survives translation unchanged. |
@@ -1398,7 +1400,7 @@ short request id, so a single turn can be followed end to end:
 
 ```
 req f5782343 recv model=agentaus route=agentaus stream=True msgs=81 est=241482 bytes=963487
-req f5782343 compaction start (est 241,482 tok, target 131,072)
+req f5782343 compaction start (est 241,482 tok, target <window>)
 req f5782343 compaction done in 189.4s
 req f5782343 compaction result: 241482 -> 2593 est tokens
 req f5782343 upstream start (est 2946 tok)
@@ -1437,7 +1439,7 @@ pass another path. How to read its report, and the rest of the log lines:
 | `./scripts/claude-agentaus.sh: claude: command not found` (or `.ps1: The standalone 'claude' CLI was not found`) | You have the VS Code extension but not the standalone `claude` CLI, so the launcher cannot work. Use a settings file instead (Option 1 or 2). |
 | Both Agentaus and Claude fail at once | Almost always DNS or the bridge being down, not either provider. Everything flows through the bridge, so one broken resolver takes out both. `curl -sf localhost:8787/healthz` tells you in one second. |
 | `This conversation is too long for Agentaus` | Working as intended. Agentaus' window is much smaller than Claude's, and there is no prompt caching, so long sessions hit it quickly. `/compact` usually recovers the session. |
-| `/compact` also fails on Agentaus | This is expected past 131k. Compaction sends the conversation to the model to be summarised, so it overflows too. Switch to a Claude model, compact there, then switch back. `/clear` also works but discards history. |
+| `/compact` also fails on Agentaus | This is expected past the window. Compaction sends the conversation to the model to be summarised, so it overflows too. Switch to a Claude model, compact there, then switch back. `/clear` also works but discards history. |
 | A short message on a long session takes minutes | The first compaction after a session outgrows the window reads the whole history. Later turns reuse it and are fast. `grep 'compaction done' /tmp/agentaus-bridge.log` shows the split. |
 | `Address already in use` on start | An older bridge is still bound: `lsof -ti tcp:8787 \| xargs kill`. |
 
