@@ -37,7 +37,7 @@ _NAME = re.compile(r"^name:\s*(.+?)\s*$", re.M)
 # A one-line description, or a folded/literal block (`>` or `|`) of indented lines.
 _DESCRIPTION = re.compile(r"^description:[ \t]*(.*)\n((?:[ \t]+.*\n?)*)", re.M)
 
-# One skill is worth a couple of thousand tokens of a 131k window. Two is the most any
+# One skill is worth a couple of thousand tokens of the window. Two is the most any
 # turn gets, so a directory of twenty cannot quietly consume the conversation.
 _MAX_SKILL_CHARS = 9000
 _MAX_SKILLS = 2

@@ -47,8 +47,8 @@ the final status. Two things to check before theorising:
 
 - **Timestamps are strings.** `awk '$1 >= "01:30:00"'` also matches `23:20:35`. Filter with
   `grep -E "^01:"` instead. This has sent a diagnosis to the wrong session.
-- **The payload size is in the log.** A 524 on `est=3642` tokens against a 131,072-token
-  window is a sick upstream, not a long conversation. Do not compact in response to it.
+- **The payload size is in the log.** A 524 on `est=3642` tokens against a window of
+  hundreds of thousands of tokens is a sick upstream, not a long conversation. Do not compact in response to it.
 
 ## What never to conclude too fast
 

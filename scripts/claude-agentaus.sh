@@ -10,11 +10,15 @@ set -euo pipefail
 
 BRIDGE_URL="${BRIDGE_URL:-http://127.0.0.1:8787}"
 
-if ! curl -sf -m 3 "${BRIDGE_URL}/healthz" >/dev/null; then
+if ! HEALTH="$(curl -sf -m 3 "${BRIDGE_URL}/healthz")"; then
   echo "The bridge is not answering on ${BRIDGE_URL}." >&2
   echo "Start it first:  ./scripts/start-bridge.sh" >&2
   exit 1
 fi
+# The window the bridge works to. It is configured in one place,
+# agentaus_bridge/config.py (AGENTAUS_CONTEXT_WINDOW), and read from the running bridge
+# rather than written here, so the two cannot drift apart.
+AGENTAUS_WINDOW="$(printf '%s' "${HEALTH}" | sed -n 's/.*"context_limit": *\([0-9][0-9]*\).*/\1/p')"
 
 # Point Claude Code at the bridge instead of api.anthropic.com.
 export ANTHROPIC_BASE_URL="${BRIDGE_URL}"
@@ -25,9 +29,9 @@ export ANTHROPIC_CUSTOM_MODEL_OPTION_NAME="Agentaus (Trellis Data)"
 export ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION="Sovereign Australian model, served via the local Agentaus bridge"
 
 # Claude Code does not recognise the id `agentaus` and would assume a 1M-token window,
-# compacting long after Agentaus's 131,072-token limit. CLAUDE_CODE_MAX_CONTEXT_TOKENS
+# compacting later than the bridge's window allows. CLAUDE_CODE_MAX_CONTEXT_TOKENS
 # corrects that for unrecognised ids only - unless DISABLE_COMPACT is set, when Claude Code
-# applies it to every model and Opus or Sonnet would stop at 131,072 too. So it is set here,
+# applies it to every model and Opus or Sonnet would stop at Agentaus's window too. So it is set here,
 # for this one session, never in a settings file, and left out when DISABLE_COMPACT is set
 # in the shell or named in a settings file the session reads. A value you set yourself wins.
 #
@@ -54,10 +58,13 @@ compact_disabled() {
 }
 if [ -z "${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-}" ]; then
   if compact_disabled; then
-    echo "DISABLE_COMPACT is set, so Claude Code is not told Agentaus's 131,072-token window" \
+    echo "DISABLE_COMPACT is set, so Claude Code is not told Agentaus's context window" \
          "(it would cap Claude models too); the bridge trims long Agentaus conversations instead." >&2
+  elif [ -z "${AGENTAUS_WINDOW}" ] || [ "${AGENTAUS_WINDOW}" = 0 ]; then
+    echo "The bridge did not report its context window (update and restart it), so Claude Code" \
+         "is not told it; the bridge trims long Agentaus conversations instead." >&2
   else
-    export CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072
+    export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${AGENTAUS_WINDOW}"
   fi
 fi
 

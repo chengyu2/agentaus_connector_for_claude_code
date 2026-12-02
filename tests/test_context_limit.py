@@ -169,6 +169,25 @@ class TestAdaptiveFitting(_Base):
             settings.max_input_tokens_is_explicit = True
             upstream_http._reset_learned_limit()
 
+    def test_a_learned_window_only_lowers_the_configured_one(self):
+        """The default sits below Agentaus's real limit for headroom; an error stating
+        that real limit must not spend it."""
+        from agentaus_bridge.config import settings
+
+        saved = settings.agentaus_max_input_tokens
+        upstream_http._reset_learned_limit()
+        settings.max_input_tokens_is_explicit = False
+        settings.agentaus_max_input_tokens = 900_000
+        try:
+            upstream_http._learn_limit_from("This model's maximum context length is 1048576 tokens.")
+            self.assertEqual(upstream_http._context_limit(), 900_000)
+            upstream_http._learn_limit_from("exceeds the max_model_len 500000")
+            self.assertEqual(upstream_http._context_limit(), 500_000)
+        finally:
+            settings.agentaus_max_input_tokens = saved
+            settings.max_input_tokens_is_explicit = True
+            upstream_http._reset_learned_limit()
+
     def test_small_request_reaches_upstream_untouched(self):
         from agentaus_bridge.config import settings
 

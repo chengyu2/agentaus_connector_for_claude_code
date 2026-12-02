@@ -42,9 +42,7 @@ own log and its caches.
 
 ### Why Agentaus needs a bridge at all
 
-Agentaus is described as a "general-purpose assistant with a 131k window" (the repo's
-standing measure — note `CLAUDE.local.md` records a newer, larger window measured
-24 Nov 2026, see §3) driven by a system prompt written for a much stronger agentic model
+Agentaus is a general-purpose assistant (its context window: §3) driven by a system prompt written for a much stronger agentic model
 (Claude). The gap shows up as specific, repeatable behavioural defects rather than "worse
 output", and each is addressed with instruction or a targeted mechanism:
 
@@ -102,9 +100,10 @@ or not the client asked. Measured (d13/d14 slumps): buffered calls got Cloudflar
 **76 times in 109**; streamed **7 in 38** over the same windows; d12 streamed successes ran
 up to 263 s — so the stream almost always helped.
 
-**Window:** `AGENTAUS_MAX_INPUT_TOKENS` (131072 as documented; `CLAUDE.local.md` records
-1,048,576 measured 24 Nov 2026) — the largest prompt+reply Agentaus accepts. `max_tokens`
-is allowed up to 131072 output.
+**Window:** `AGENTAUS_MAX_INPUT_TOKENS`, defaulting to `AGENTAUS_CONTEXT_WINDOW` in
+`agentaus_bridge/config.py` — the one place the number is written. It sits below the largest
+prompt+reply Agentaus accepts, for headroom; a limit learned from an Agentaus error can only
+lower it. `/healthz` reports it as `context_limit`, which the launchers pass to Claude Code.
 
 **Routing:** `AGENTAUS_MODEL_MARKERS` (CSV), `AGENTAUS_FORCE_ALL` (bool).
 
@@ -1035,7 +1034,7 @@ abysmal raw base test-half scores to within ~0.03–0.16 of Opus, at ~2–4× wa
   `PYTHONUTF8=1` (without it the repo's `read_text()` calls decode as cp1252 and the server
   crashes on import) and runs the venv `python -m agentaus_bridge` with output teed to
   `logs\agentaus-bridge.log`. **`claude-agentaus.cmd`** — health-checks the bridge, starts
-  `start-bridge.cmd` if down (up to 30 tries), sets `ANTHROPIC_BASE_URL`/`ANTHROPIC_CUSTOM_MODEL_OPTION=agentaus`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1048576`, then runs
+  `start-bridge.cmd` if down (up to 30 tries), sets `ANTHROPIC_BASE_URL`/`ANTHROPIC_CUSTOM_MODEL_OPTION=agentaus`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (from the bridge's `/healthz` `context_limit`), then runs
   `claude --model agentaus`. **`.1.cmd`** = the one-liner wrapper. **`agentaus_bridge/installer/`**
   (`cli.py`, `flow.py`, `actions.py`, `ui.py`) — the setup package `python -m agentaus_bridge
   setup` runs after `install.sh` fetches the repo.

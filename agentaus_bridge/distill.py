@@ -1,6 +1,6 @@
 """Compressing oversized tool results before they reach Agentaus.
 
-The thing that exhausts a 131k window is not the conversation, it is tool output. One
+The thing that exhausts the window is not the conversation, it is tool output. One
 `Read` of a 3,000-line file, or one test run, can be 40k tokens - most of the real
 headroom - and it stays in the transcript for the rest of the session, forcing a
 compaction that costs a minute of visible latency every time the boundary moves.
