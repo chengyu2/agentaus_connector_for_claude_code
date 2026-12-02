@@ -188,6 +188,24 @@ class TestAdaptiveFitting(_Base):
             settings.max_input_tokens_is_explicit = True
             upstream_http._reset_learned_limit()
 
+    def test_compaction_point_is_in_tokens(self):
+        """AGENTAUS_COMPACT_AT is a token count; compaction gets it as a fraction of the
+        window, keeps the configured proportion on a smaller window, and the older
+        fraction setting still wins when set explicitly."""
+        from agentaus_bridge.config import (AGENTAUS_COMPACT_AT, AGENTAUS_CONTEXT_WINDOW,
+                                            Settings)
+
+        s = Settings()
+        s.compact_threshold_is_explicit = False
+        s.agentaus_compact_at = 820_000
+        self.assertEqual(int(900_000 * s.compact_fraction(900_000)), 820_000)
+        ratio = AGENTAUS_COMPACT_AT / AGENTAUS_CONTEXT_WINDOW
+        self.assertEqual(s.compact_fraction(500_000), ratio)
+        self.assertLess(s.compact_fraction(500_000), 1.0)
+        s.compact_threshold_is_explicit = True
+        s.agentaus_compact_threshold = 0.5
+        self.assertEqual(s.compact_fraction(900_000), 0.5)
+
     def test_small_request_reaches_upstream_untouched(self):
         from agentaus_bridge.config import settings
 

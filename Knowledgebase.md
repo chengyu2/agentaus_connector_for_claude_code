@@ -434,7 +434,8 @@ move, not once per turn.
     in-memory (process-lifetime only), so the direct-trim fast path applies to an immediate retry in
     the same bridge run.
   - `budget = limit - reserve - overhead`; `trigger = limit * threshold` (compaction happens
-    *before* the window fills — at 0.8 it fires at 80% occupancy; waiting for the hard limit
+    *before* the window fills — the server passes `settings.compact_fraction(limit)`, i.e.
+    `AGENTAUS_COMPACT_AT` (tokens, in `config.py`) as a fraction of the window; waiting for the hard limit
     leaves no headroom for the reply, and one big tool result tips it over into a failure).
   - Three methods: `"none"` (fits), `"summarised"` (head → cached summary + pinned verbatim
     record if it fits), `"trimmed"` (fallback — summarisation failed or still too large:

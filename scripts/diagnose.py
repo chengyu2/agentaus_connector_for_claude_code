@@ -27,7 +27,7 @@ SIGNALS = [
     ("prompt rejected as too long",
      r"rejected the prompt as too long", "high",
      "The conversation exceeded Agentaus' window and had to be recompacted mid-turn.",
-     "Lower AGENTAUS_COMPACT_THRESHOLD so compaction happens earlier."),
+     "Lower AGENTAUS_COMPACT_AT so compaction happens earlier."),
 
     ("tool round limit reached",
      r"tool round limit \(\d+\) reached", "high",

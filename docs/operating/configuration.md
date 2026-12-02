@@ -15,6 +15,7 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_MODEL_MARKERS` | `agentaus` | Comma-separated substrings that route to Agentaus |
 | `AGENTAUS_FORCE_ALL` | `false` | Ignore the model id; send everything to Agentaus |
 | `AGENTAUS_MAX_INPUT_TOKENS` | `AGENTAUS_CONTEXT_WINDOW` in `agentaus_bridge/config.py` | Agentaus' context window. Defaults in code and lowers itself to a smaller limit Agentaus reports in its own error messages; setting it explicitly overrides both. `0` disables the check |
+| `AGENTAUS_COMPACT_AT` | `AGENTAUS_COMPACT_AT` in `agentaus_bridge/config.py` | Compact the conversation once a request reaches this many tokens, below the window so a large tool result cannot tip a turn over. The older `AGENTAUS_COMPACT_THRESHOLD` (a fraction of the window) is still read when set, and then wins |
 | `AGENTAUS_AUTO_TRIM` | `true` | Compact the older conversation into a summary rather than failing the turn |
 | `AGENTAUS_MAX_CONCURRENCY` | `8` | One global cap on every Agentaus call the bridge makes on its own initiative — summarising, reviewing, planning, searching. Your own turn is never queued behind it. Replaces `AGENTAUS_SUMMARY_CONCURRENCY`, which is still read when set |
 | `AGENTAUS_OFFICE_EXTRACT` | `true` | Read `.docx`, `.xlsx`, `.pptx` and friends via LibreOffice, tables intact. `false` skips them as binary |
