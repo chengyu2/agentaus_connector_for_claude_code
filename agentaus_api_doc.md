@@ -138,3 +138,41 @@ response
 }
 
 
+# Reasoning effort
+
+Set `reasoning_effort` at the top level of the request body. It controls how much hidden
+reasoning Agentaus does before it answers. The reasoning itself is never returned; only
+`usage.output_tokens` shows how much there was.
+
+Request
+curl -X POST $HOST_NAME/api/v1/chat/completions \
+  -H "Authorization: Bearer $AGENTAUS_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messages": [{"role": "user", "content": "A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How much does the ball cost?"}],
+    "stream": false,
+    "reasoning_effort": "high"
+  }'
+
+Accepted values (lowercase only; leave the field out for the default):
+
+| Value | Measured effect ("Say ok" prompt, 2026-11-25) |
+| --- | --- |
+| (field omitted) | default: 24-41 output tokens |
+| `none` | hidden reasoning switched off: 2-10 output tokens, fastest |
+| `low` | same as the default: 30-47 output tokens |
+| `high` | adds 79 input tokens (an injected instruction) and reasons a little longer: 39-65 output tokens |
+
+Any other value, including `medium`, `minimal`, `xhigh`, `auto`, `max` or `HIGH`, is rejected:
+
+response (HTTP 400)
+{"data":{"reasoning_effort":["not be in the inclusion list"]},"message":"The request cannot be fulfilled","status":400}
+
+Notes
+- The nested OpenAI Responses form `"reasoning": {"effort": "..."}` is accepted but ignored:
+  it is not validated (`"bogus"` returns 200) and output tokens match the default.
+- `high` gives only a modest increase. On the bat-and-ball question above it produced
+  59-119 output tokens against 77-85 with no field, and both gave the right answer ($0.05).
+- The Agentaus bridge does not send `reasoning_effort` yet.
+
+

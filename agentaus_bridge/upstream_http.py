@@ -451,7 +451,7 @@ def _is_over_length(text: str) -> bool:
 #   * too big for the window   -> Agentaus says so explicitly ("exceeds max_model_len"),
 #                                 and _is_over_length drives the recompaction.
 #   * approaching the window   -> compaction has already run, proactively, at
-#                                 AGENTAUS_COMPACT_THRESHOLD. Nothing should reach the
+#                                 AGENTAUS_COMPACT_AT. Nothing should reach the
 #                                 edge by surprise.
 #   * a 524 under the window   -> the upstream is unwell. Say so.
 #

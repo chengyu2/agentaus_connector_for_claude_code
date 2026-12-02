@@ -133,6 +133,7 @@ async def healthz() -> JSONResponse:
             "anthropic_upstream": settings.anthropic_base_url,
             "model_markers": settings.agentaus_model_markers,
             "context_limit": _context_limit(),
+            "compact_at": int(_context_limit() * settings.compact_fraction(_context_limit())),
             "tokeniser": "tiktoken" if _has_tokeniser() else "chars/4 fallback",
             "token_calibration": {
                 "ratio": round(calibrator.ratio, 3),

@@ -239,7 +239,6 @@ Verified against the live API while building this bridge:
 | Tool calling | full round trip: `tool_calls` out, `role:"tool"` + `tool_call_id` back in |
 | Usage | `{"input_tokens": N, "output_tokens": N}` |
 | Extension | `system_prompt_overwrite: true` replaces the built-in Agentaus persona with the request's own system message, so the request needs one |
-| Ignored | `reasoning_effort`, `reasoning.effort`: accepted, no effect (~120 hidden reasoning tokens either way) |
 
 Two behaviours drove design decisions in the bridge:
 
@@ -1170,6 +1169,7 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_MODEL_MARKERS` | `agentaus` | Comma-separated substrings that route to Agentaus |
 | `AGENTAUS_FORCE_ALL` | `false` | Ignore the model id; send everything to Agentaus |
 | `AGENTAUS_MAX_INPUT_TOKENS` | `AGENTAUS_CONTEXT_WINDOW` in `config.py` | Agentaus' context window. Defaults in code and lowers itself to a smaller limit Agentaus reports in its own error messages; `0` disables the check |
+| `AGENTAUS_COMPACT_AT` | `AGENTAUS_COMPACT_AT` in `config.py` | Compact the conversation once a request reaches this many tokens, below the window so a large tool result cannot tip a turn over. The older `AGENTAUS_COMPACT_THRESHOLD` (a fraction of the window) is still read when set, and then wins |
 | `AGENTAUS_AUTO_TRIM` | `true` | Compact the older conversation into a summary rather than failing the turn |
 | `AGENTAUS_MAX_CONCURRENCY` | `8` | One global cap on every Agentaus call the bridge makes on its own initiative. Your own turn is never queued behind it |
 | `AGENTAUS_OFFICE_EXTRACT` | `true` | Read `.docx`, `.xlsx`, `.pptx` via LibreOffice, tables intact |

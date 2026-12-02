@@ -20,6 +20,12 @@ from dataclasses import dataclass, field
 # being off and for the reply.
 AGENTAUS_CONTEXT_WINDOW = 900_000
 
+# The size, in tokens, at which the bridge compacts a conversation: summarises its older
+# part so the request fits again. Below the window, so one large tool result arriving at
+# the edge does not tip a turn over. THE ONE PLACE this number is written; /healthz
+# reports it as `compact_at`. Per machine: AGENTAUS_COMPACT_AT.
+AGENTAUS_COMPACT_AT = 820_000
+
 
 def _bool(name: str, default: bool) -> bool:
     raw = os.environ.get(name)
@@ -266,11 +272,21 @@ class Settings:
     agentaus_auto_trim: bool = field(
         default_factory=lambda: _bool("AGENTAUS_AUTO_TRIM", True)
     )
-    # Compact at this fraction of the window rather than waiting for it to be full.
-    # Running a turn at 99% leaves no headroom: one large tool result tips it over and
-    # the user sees a failure. Compacting at 80% keeps a working margin.
+    # Compact at this many tokens rather than waiting for the window to be full. Running
+    # a turn at 99% leaves no headroom: one large tool result tips it over and the user
+    # sees a failure. Read through compact_fraction(), never directly.
+    agentaus_compact_at: int = field(
+        default_factory=lambda: _int("AGENTAUS_COMPACT_AT", AGENTAUS_COMPACT_AT)
+    )
+    # The older form: a fraction of the window. Still honoured when set, so an existing
+    # .env keeps its behaviour, and then it wins over AGENTAUS_COMPACT_AT.
     agentaus_compact_threshold: float = field(
-        default_factory=lambda: _float("AGENTAUS_COMPACT_THRESHOLD", 0.8)
+        default_factory=lambda: _float(
+            "AGENTAUS_COMPACT_THRESHOLD", AGENTAUS_COMPACT_AT / AGENTAUS_CONTEXT_WINDOW
+        )
+    )
+    compact_threshold_is_explicit: bool = field(
+        default_factory=lambda: bool(os.environ.get("AGENTAUS_COMPACT_THRESHOLD", "").strip())
     )
     # How much of the budget stays verbatim. The rest becomes the summarised head.
     agentaus_keep_fraction: float = field(
@@ -887,6 +903,21 @@ class Settings:
     @property
     def agentaus_url(self) -> str:
         return f"{self.agentaus_base_url}{self.agentaus_path}"
+
+    def compact_fraction(self, limit: int) -> float:
+        """The fraction of `limit` at which to compact.
+
+        `agentaus_compact_at` is in tokens, but compaction works in fractions so that a
+        retry with a tightened target (context_window._fit_to_window's `scale`) moves the
+        trigger with it. When the window in force is no larger than the compact point - a
+        smaller limit learned from Agentaus, or AGENTAUS_MAX_INPUT_TOKENS set low - the
+        configured proportion is kept instead, so compaction still fires before the edge.
+        """
+        if self.compact_threshold_is_explicit:
+            return self.agentaus_compact_threshold
+        if limit > 0 and 0 < self.agentaus_compact_at < limit:
+            return self.agentaus_compact_at / limit
+        return AGENTAUS_COMPACT_AT / AGENTAUS_CONTEXT_WINDOW
 
 
 settings = Settings()

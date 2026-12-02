@@ -129,7 +129,7 @@ async def _fit_to_window(
         return body
 
     target = max(int(limit * scale), 1000)
-    threshold = settings.agentaus_compact_threshold
+    threshold = settings.compact_fraction(limit)
     estimated = estimate_request_tokens(body)
     if estimated + reserve <= int(target * threshold):
         return body

@@ -304,7 +304,7 @@ async def _handle_agentaus(
         opted_in = workflow_opted_in(current)
 
         before = estimate_request_tokens(current)
-        if before + reserved > int(limit * settings.agentaus_compact_threshold):
+        if before + reserved > int(limit * settings.compact_fraction(limit)):
             if on_note is not None:
                 on_note(f"compacting the earlier conversation to fit Agentaus' "
                         f"{limit:,}-token window (~{before:,} tokens now)")
