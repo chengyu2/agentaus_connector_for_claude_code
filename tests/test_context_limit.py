@@ -206,6 +206,27 @@ class TestAdaptiveFitting(_Base):
         s.agentaus_compact_threshold = 0.5
         self.assertEqual(s.compact_fraction(900_000), 0.5)
 
+    def test_distillation_waits_until_the_window_needs_it(self):
+        """Distillation starts at a share of the compaction point. Measured 2 Dec 2026: a
+        254k-token conversation in the 900k window spent 10 min 48 s condensing results
+        to save 0.7%, before its own 39 s call. Under the floor that work is skipped."""
+        from agentaus_bridge.config import Settings
+
+        s = Settings()
+        s.compact_threshold_is_explicit = False
+        s.agentaus_compact_at = 820_000
+        s.agentaus_distill_from_share = 0.5
+        self.assertEqual(s.distill_from(900_000), 410_000)
+        self.assertLess(254_000, s.distill_from(900_000),
+                        "the conversation measured on 2 Dec would still be distilled")
+        # It follows a smaller window - one learned from Agentaus, or set per machine.
+        self.assertEqual(s.distill_from(131_072),
+                         int(131_072 * s.compact_fraction(131_072) * 0.5))
+        s.agentaus_distill_from_share = 0
+        self.assertEqual(s.distill_from(900_000), 0, "a share of 0 distils every request")
+        s.agentaus_distill_from_share = 0.5
+        self.assertEqual(s.distill_from(0), 0, "an unknown window distils every request")
+
     def test_small_request_reaches_upstream_untouched(self):
         from agentaus_bridge.config import settings
 
