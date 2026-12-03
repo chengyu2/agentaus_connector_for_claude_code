@@ -235,6 +235,60 @@ class TestDistillation(unittest.TestCase):
         out = run(d.distill(body))
         self.assertEqual(out["messages"][1]["content"][0]["content"], self.BIG)
 
+    def test_results_are_condensed_together_not_one_after_another(self):
+        """Measured 2 Dec 2026: fifteen results condensed in sequence held one turn for
+        10 min 48 s before its own call. The turn should wait for the slowest result,
+        not for the sum of them."""
+        running = {"now": 0, "peak": 0}
+
+        async def slow(_: str) -> str:
+            running["now"] += 1
+            running["peak"] = max(running["peak"], running["now"])
+            await asyncio.sleep(0.05)
+            running["now"] -= 1
+            return "`handler` at line 1.\n[elided: 899 identical defs]"
+
+        d = ResultDistiller(slow, threshold_tokens=500, chunk_tokens=100_000)
+        body = {"messages": [call("a", "Read", file_path="a.py"), result("a", self.BIG),
+                             call("b", "Read", file_path="b.py"),
+                             result("b", self.BIG + "# b\n")]}
+        out = run(d.distill(body))
+
+        self.assertGreaterEqual(running["peak"], 2, "the results were condensed one at a time")
+        for i in (1, 3):
+            self.assertIn("Condensed by the bridge",
+                          out["messages"][i]["content"][0]["content"])
+        self.assertEqual(d.misses, 2)
+        self.assertEqual(d.hits, 0)
+
+    def test_a_failed_condensation_is_not_retried_on_the_next_turn(self):
+        """Seen live: one result's condensation drew a 125 s HTTP 524 on three turns in a
+        row. A failure is remembered for a while - the raw result goes meanwhile - and
+        then tried again, because the failure was the upstream's, not the result's."""
+        attempts = []
+
+        async def broken(prompt: str) -> str:
+            attempts.append(prompt)
+            raise RuntimeError("HTTP 524")
+
+        d = ResultDistiller(broken, threshold_tokens=500, chunk_tokens=100_000,
+                            retry_after_seconds=900)
+        body = {"messages": [call("a", "Read", file_path="big.py"), result("a", self.BIG)]}
+        clock = [1000.0]
+        with mock.patch("agentaus_bridge.distill.time") as fake_time:
+            fake_time.monotonic.side_effect = lambda: clock[0]
+            first = run(d.distill(body))
+            tried = len(attempts)
+            clock[0] += 60
+            second = run(d.distill(body))
+            self.assertEqual(len(attempts), tried, "the failure was retried on the next turn")
+            clock[0] += 900
+            run(d.distill(body))
+
+        self.assertGreater(len(attempts), tried, "it was never tried again")
+        self.assertEqual(first["messages"][1]["content"][0]["content"], self.BIG)
+        self.assertEqual(second["messages"][1]["content"][0]["content"], self.BIG)
+
     def test_a_distillation_that_grew_is_discarded(self):
         d = ResultDistiller(self.stub(answer="x" * 200_000), threshold_tokens=500)
         body = {"messages": [call("a", "Read", file_path="big.py"), result("a", self.BIG)]}

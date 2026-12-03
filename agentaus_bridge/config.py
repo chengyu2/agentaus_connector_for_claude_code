@@ -493,6 +493,21 @@ class Settings:
     agentaus_distill_chunk_tokens: int = field(
         default_factory=lambda: _int("AGENTAUS_DISTILL_CHUNK_TOKENS", 4000)
     )
+    # Distil only once a request is this share of the way to the compaction point.
+    # Distillation exists to keep a conversation from reaching compaction; below this
+    # there is nothing for it to save, and every condensation is a slow model call made
+    # before the turn's own. Measured 2 Dec 2026 after the window went to 900k: a
+    # 254k-token conversation spent 10 min 48 s condensing 15 results, one at a time,
+    # to save ~1,822 tokens (0.7%), then answered in 39 s. 0 distils every request.
+    agentaus_distill_from_share: float = field(
+        default_factory=lambda: _float("AGENTAUS_DISTILL_FROM_SHARE", 0.5)
+    )
+    # A result whose condensation failed (a 524, a timeout) is sent raw, and not tried
+    # again for this long. Retried every turn, the same 125 s failure was paid on three
+    # turns in a row for one result.
+    agentaus_distill_retry_after_seconds: float = field(
+        default_factory=lambda: _float("AGENTAUS_DISTILL_RETRY_AFTER", 900.0)
+    )
 
     # --- Truncated tool output -------------------------------------------------------
     # When a tool produces more than the client will carry, Claude Code saves the whole
@@ -918,6 +933,17 @@ class Settings:
         if limit > 0 and 0 < self.agentaus_compact_at < limit:
             return self.agentaus_compact_at / limit
         return AGENTAUS_COMPACT_AT / AGENTAUS_CONTEXT_WINDOW
+
+    def distill_from(self, limit: int) -> int:
+        """The request size, in tokens, below which tool results are not distilled.
+
+        A share of the compaction point, so it moves with the window and with a retry's
+        tightened target. 0 - distil every request - when the window is unknown or the
+        share is not positive.
+        """
+        if limit <= 0 or self.agentaus_distill_from_share <= 0:
+            return 0
+        return int(limit * self.compact_fraction(limit) * self.agentaus_distill_from_share)
 
 
 settings = Settings()

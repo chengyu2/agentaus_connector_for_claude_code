@@ -50,6 +50,7 @@ def _get_distiller(request: Request) -> ResultDistiller:
             lambda text: helper_calls._agentaus_summarise(client, text),
             threshold_tokens=settings.agentaus_distill_threshold_tokens,
             chunk_tokens=settings.agentaus_distill_chunk_tokens,
+            retry_after_seconds=settings.agentaus_distill_retry_after_seconds,
         )
         request.app.state.distiller = existing
     return existing

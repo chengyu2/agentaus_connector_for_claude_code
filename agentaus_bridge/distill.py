@@ -33,6 +33,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from collections import OrderedDict
 from typing import Awaitable, Callable
 
@@ -140,12 +141,17 @@ class ResultDistiller:
         threshold_tokens: int = 4000,
         chunk_tokens: int = 4000,
         cache_size: int = 256,
+        retry_after_seconds: float = 900.0,
     ) -> None:
         self._summarise = summarise
         self._threshold = threshold_tokens
         self._chunk_tokens = chunk_tokens
         self._cache: OrderedDict[str, str | object] = OrderedDict()
         self._cache_size = cache_size
+        # When each failed condensation failed. Not a verdict like REJECTED: the failure
+        # was the upstream's, so the result is tried again once this has passed.
+        self._failed: dict[str, float] = {}
+        self._retry_after = retry_after_seconds
         self.hits = 0
         self.misses = 0
         self.calls = 0
@@ -198,10 +204,82 @@ class ResultDistiller:
                     )
         return index
 
+    def _oversized(self, messages: list) -> dict[int, tuple[str, str, int, str]]:
+        """id(block) -> (call_id, text, tokens, key) for every result worth condensing."""
+        found: dict[int, tuple[str, str, int, str]] = {}
+        for message in messages:
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not (isinstance(block, dict) and block.get("type") == "tool_result"):
+                    continue
+                # An error is short, and its exact wording is what is being debugged.
+                if block.get("is_error"):
+                    continue
+                text = _text_of(block.get("content"))
+                before = estimate_tokens(text)
+                if before <= self._threshold:
+                    continue
+                call_id = block.get("tool_use_id") or ""
+                found[id(block)] = (call_id, text, before, self._key(call_id, text))
+        return found
+
+    def _cooling(self, key: str, now: float) -> bool:
+        """Whether this result's last condensation failed too recently to try again."""
+        failed_at = self._failed.get(key)
+        return failed_at is not None and now - failed_at < self._retry_after
+
     async def distill(self, body: dict) -> dict:
-        """Return `body` with oversized tool results condensed. Never raises."""
+        """Return `body` with oversized tool results condensed. Never raises.
+
+        Every result still to condense is condensed at once rather than one after
+        another: the gate bounds how many calls run together, and a turn waits for the
+        slowest result instead of the sum of all of them. Measured: fifteen results in
+        sequence held one turn for 10 min 48 s before its own call was made.
+        """
         messages = body.get("messages") or []
+        oversized = self._oversized(messages)
+        if not oversized:
+            return body
+
+        # Which results have no verdict yet - and are not cooling off from a failure.
+        now = time.monotonic()
         index = self._tool_for(messages)
+        todo: dict[str, tuple[str, str, str, str, int]] = {}
+        for call_id, text, before, key in oversized.values():
+            if key in self._cache or key in todo or self._cooling(key, now):
+                continue
+            tool, tool_input = index.get(call_id, ("unknown tool", "{}"))
+            todo[key] = (call_id, tool, tool_input, text, before)
+
+        # This call's verdicts, kept here as well as in the cache so a body with more
+        # results than the cache holds still gets every one of them.
+        fresh: dict[str, str | object] = {}
+        if todo:
+            outcomes = await asyncio.gather(
+                *[self._condense(tool, tool_input, text)
+                  for _call_id, tool, tool_input, text, _before in todo.values()],
+                return_exceptions=True,
+            )
+            for (key, (call_id, _tool, _input, _text, before)), outcome in zip(
+                    todo.items(), outcomes):
+                self.misses += 1
+                if isinstance(outcome, BaseException):
+                    # The raw result is worse for the window but correct. Failing the
+                    # turn over a compression step would be a bad trade - and so would
+                    # paying for the same failure again on the very next turn.
+                    self._failed[key] = time.monotonic()
+                    log.warning("distillation failed for %s (%s); keeping the raw result, "
+                                "not retried for %.0f s", call_id, outcome, self._retry_after)
+                    continue
+                self._failed.pop(key, None)
+                # A distillation that grew is not one worth having. Cache the verdict
+                # either way - the condensation if it passed, REJECTED if not - so the
+                # gate is paid at most once per unique output.
+                verdict = REJECTED if estimate_tokens(outcome) >= before else outcome
+                self._remember(key, verdict)
+                fresh[key] = verdict
 
         saved = 0
         out_messages = []
@@ -214,55 +292,28 @@ class ResultDistiller:
             blocks = []
             changed = False
             for block in content:
-                if not (isinstance(block, dict) and block.get("type") == "tool_result"):
+                found = oversized.get(id(block))
+                if found is None:
                     blocks.append(block)
                     continue
-                # An error is short, and its exact wording is what is being debugged.
-                if block.get("is_error"):
-                    blocks.append(block)
-                    continue
-
-                text = _text_of(block.get("content"))
-                before = estimate_tokens(text)
-                if before <= self._threshold:
-                    blocks.append(block)
-                    continue
-
-                call_id = block.get("tool_use_id") or ""
-                key = self._key(call_id, text)
-                condensed = self._cache.get(key)
-                if condensed is not None:
+                call_id, text, before, key = found
+                if key in fresh:
+                    condensed = fresh[key]
+                else:
+                    condensed = self._cache.get(key)
+                    if condensed is None:
+                        # Failed this turn, or cooling off from an earlier failure.
+                        blocks.append(block)
+                        continue
                     self._cache.move_to_end(key)
                     self.hits += 1
-                    if condensed is REJECTED:
-                        # The gate rejected this condensation once; the verdict is
-                        # cached, so a later turn re-pays neither the model call
-                        # nor the gate.
-                        blocks.append(block)
-                        continue
-                else:
-                    self.misses += 1
-                    tool, tool_input = index.get(call_id, ("unknown tool", "{}"))
-                    try:
-                        condensed = await self._condense(tool, tool_input, text)
-                    except Exception as exc:
-                        # The raw result is worse for the window but correct. Failing
-                        # the turn over a compression step would be a bad trade.
-                        log.warning("distillation failed for %s (%s); keeping the raw "
-                                    "result", call_id, exc)
-                        blocks.append(block)
-                        continue
-
-                after = estimate_tokens(condensed)
-                # A distillation that grew is not one worth having. Cache the verdict
-                # either way - the condensation if it passed, REJECTED if not - so the
-                # gate is paid at most once per unique output.
-                if after >= before:
-                    self._remember(key, REJECTED)
+                if condensed is REJECTED:
+                    # The gate rejected this condensation once; the verdict is cached, so
+                    # a later turn re-pays neither the model call nor the gate.
                     blocks.append(block)
                     continue
-                self._remember(key, condensed)
 
+                after = estimate_tokens(condensed)
                 saved += before - after
                 changed = True
                 blocks.append({

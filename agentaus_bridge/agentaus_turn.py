@@ -284,12 +284,20 @@ async def _handle_agentaus(
         # Condense oversized tool results BEFORE fitting. Order matters: this is what
         # decides whether compaction is needed at all, and compacting first would
         # summarise output that was about to be condensed anyway.
+        # Only when the window needs it, though: each condensation is a slow model call
+        # made before the turn's own, so below settings.distill_from it costs minutes and
+        # saves a window that was never at risk.
         if settings.agentaus_distill_results:
             raw = estimate_request_tokens(current)
-            current = await _get_distiller(request).distill(current)
-            shrunk = estimate_request_tokens(current)
-            if shrunk < raw:
-                rlog(logging.INFO, "distillation: %d -> %d est tokens", raw, shrunk)
+            floor = settings.distill_from(limit)
+            if raw + reserved >= floor:
+                current = await _get_distiller(request).distill(current)
+                shrunk = estimate_request_tokens(current)
+                if shrunk < raw:
+                    rlog(logging.INFO, "distillation: %d -> %d est tokens", raw, shrunk)
+            else:
+                rlog(logging.DEBUG, "distillation skipped: ~%d est tokens, under %d",
+                     raw + reserved, floor)
 
         # The ledger is built here, from the message list as it stands *before*
         # compaction. That is the whole point: the calls that fall out of the window are
