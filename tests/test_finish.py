@@ -207,5 +207,40 @@ class GateTests(unittest.TestCase):
         self.assertIn("Edit", note)
 
 
+class ClaimGateTests(unittest.TestCase):
+    """A final answer that claims success needs a passing run after the last edit."""
+
+    def setUp(self):
+        finish._USED.clear()
+
+    def test_claim_with_edit_and_no_run_fires(self):
+        m = convo((("Edit", {"file_path": "/w/app.py"}), "ok"))
+        m.append({"role": "assistant", "content": "All tests pass."})
+        kind, text, force = finish.finish_gate("c1", "Fix it.", m, None, can_run=True)
+        self.assertEqual(kind, "claim")
+        self.assertTrue(force)
+        self.assertIn("run nothing", text)
+
+    def test_claim_with_failed_run_fires(self):
+        out = "....F\n=========== 1 failed, 4 passed in 0.12s ===========\n"
+        m = convo((("Edit", {"file_path": "/w/app.py"}), "ok"),
+                  (("Bash", {"command": "python -m pytest"}), out))
+        m.append({"role": "assistant", "content": "Fixed and verified."})
+        kind, text, _ = finish.finish_gate("c2", "Fix it.", m, None, can_run=True)
+        self.assertEqual(kind, "claim")
+        self.assertIn("failures", text)
+
+    def test_claim_with_passing_run_is_quiet(self):
+        m = convo((("Edit", {"file_path": "/w/app.py"}), "ok"),
+                  (("Bash", {"command": "python -m pytest"}), "3 passed"))
+        m.append({"role": "assistant", "content": "All tests pass."})
+        self.assertEqual(finish.finish_gate("c3", "Fix it.", m, None, can_run=True)[0], "")
+
+    def test_claim_without_edits_is_quiet(self):
+        m = convo((("Read", {"file_path": "/w/app.py"}), "x"))
+        m.append({"role": "assistant", "content": "It works as documented."})
+        self.assertEqual(finish.finish_gate("c4", "Fix it.", m, None, can_run=True)[0], "")
+
+
 if __name__ == "__main__":
     unittest.main()
