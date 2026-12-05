@@ -81,7 +81,7 @@ from .helper_calls import (
     _without_bridge_tools,
 )
 from .ledger import with_ledger
-from .request_log import _Phase, rlog
+from .request_log import _Phase, rlog, record_usage
 from .stream_delivery import _answer_buffered, _heartbeat, _keepalive, _relay, _waiting
 from .tool_handling import (
     _correction_for,
@@ -542,6 +542,7 @@ async def _handle_agentaus(
                 )
 
             _calibrate_from_usage(body, data.get("usage"))
+            record_usage(data.get("usage"))
 
             if settings.agentaus_batch_tools:
                 data = batching.expand_response(data)

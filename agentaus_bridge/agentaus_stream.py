@@ -44,7 +44,7 @@ from .context_window import _calibrate_from_usage
 from .conversation_text import _head_and_tail, _last_user_text, _original_request
 from .graph_turn import _graph_main_loop, _graph_reruns, _run_graph_instead
 from .helper_calls import _answer_without_tools, _checks_apply, _fix_syntax, _without_bridge_tools
-from .request_log import rlog
+from .request_log import rlog, record_usage
 from .stall_check import _may_reask_stalled, _stall_key, _structural_stall
 from .stream_delivery import _lines_beating, _waiting
 from .text import normalise_for_display
@@ -745,6 +745,7 @@ async def _unguarded_event_stream(
         yield builder.tool_use(call["id"], call["name"], call["arguments"])
 
     _calibrate_from_usage(original, usage)
+    record_usage(usage)
     yield builder.finish(finish_reason, usage)
     rlog(logging.INFO, 
         "POST /v1/messages model=%s route=agentaus stream=true -> 200 in %.1fs finish=%s usage=%s",
