@@ -87,6 +87,14 @@ _DOC = re.compile(r"`([\w./-]+\.(?:md|rst|adoc))`")
 _NUMBERED = re.compile(r"^\s{0,6}(?:\d{1,2}[.)]|[-*+])\s+(\S.*)$")
 _QUOTED_HEAD = re.compile(r"^\s{0,6}>\s*\*\*(.+?)\*\*")
 _REQ_RANGE = re.compile(r"\b([A-Z]{1,3})(\d{1,2})\s*(?:[-–—]|to|through)\s*\1?(\d{1,2})\b")
+# A final answer that asserts the job is done: "all tests pass", "fixed", "it works",
+# "verified". "doesn't work" and "not fixed" are not claims.
+_SUCCESS_CLAIM = re.compile(
+    r"\b(?:tests? pass\w*|passed|passes|passing|fixed|verified|all green|works|working)\b",
+    re.IGNORECASE)
+_NEGATED_CLAIM = re.compile(
+    r"\b(?:not|no|never|without|isn'?t|doesn'?t|don'?t|won'?t|can'?t|unable|nothing)\b",
+    re.IGNORECASE)
 
 
 def _as_text(content) -> str:
@@ -280,6 +288,31 @@ def verification_state(messages: list) -> dict:
     return {"unrun": list(unrun), "failed": failed, "edits": edits}
 
 
+def claims_success(text: str) -> bool:
+    """Whether a final answer asserts the job is done: "all tests pass", "fixed",
+    "it works", "verified". A negation right before the word - "doesn't work",
+    "not fixed" - is not a claim."""
+    for m in _SUCCESS_CLAIM.finditer(text or ""):
+        if not _NEGATED_CLAIM.search(text[max(0, m.start() - 40):m.start()]):
+            return True
+    return False
+
+
+def _final_answer(messages: list) -> str:
+    """The prose of the last assistant message - the answer this turn is about to end on."""
+    for m in reversed(messages):
+        if m.get("role") != "assistant":
+            continue
+        content = m.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list) and not any(
+                isinstance(b, dict) and b.get("type") == "tool_use" for b in content):
+            return _as_text(content)
+        return ""
+    return ""
+
+
 def deliverables(request: str) -> list[str]:
     """Files the request asks to be produced, in the order named."""
     seen = []
@@ -354,6 +387,14 @@ def requirement_range(request: str) -> str:
     m = _REQ_RANGE.search(request or "")
     return f"{m.group(1)}{m.group(2)}-{m.group(1)}{m.group(3)}" if m else ""
 
+
+CLAIM_CORRECTION = Template("""\
+<correction>
+You are about to finish by saying the job is done, but no run after your last change shows
+it: {what}. Run the code you changed now with Bash - the project's tests if it has them,
+otherwise call the code with real arguments - and only claim success once a run after your
+last edit passes. If it fails, fix it and run it again.
+</correction>""")
 
 UNVERIFIED_CORRECTION = Template("""\
 <correction>
@@ -461,7 +502,7 @@ def deliverable_nudge(request: str, cwd: str | None, messages: list, *,
 # Per conversation, across requests (Claude Code sends a fresh request after every tool
 # call). Keyed like the stall budget: the original request plus the working directory.
 _USED: "OrderedDict[str, dict]" = OrderedDict()
-LIMITS = {"deliverable": 2, "unverified": 2, "failed": 2, "checklist": 1}
+LIMITS = {"deliverable": 2, "unverified": 2, "failed": 2, "checklist": 1, "claim": 2}
 
 
 def _take(key: str, kind: str) -> bool:
@@ -490,6 +531,16 @@ def finish_gate(key: str, request: str, messages: list, cwd: str | None, *,
         return ("deliverable", DELIVERABLE_CORRECTION.format(
             files=_quote_files(missing, cwd), it_they="it has" if one else "they have"), True)
     state = verification_state(messages)
+    # A final answer that claims the job is done - "all tests pass", "fixed", "verified" -
+    # needs a passing run after the last edit to stand on. The unverified and failed gates
+    # below would catch the same turn, but the claim is the thing to correct: it asserted
+    # more than it checked, so say so.
+    if (can_run and state["edits"] > 0 and (state["unrun"] or state["failed"])
+            and claims_success(_final_answer(messages)) and _take(key, "claim")):
+        what = ("you changed {} and have run nothing since that change".format(
+            _quote_files(state["unrun"], cwd)) if state["unrun"]
+            else "the last test run after your changes still reports failures")
+        return ("claim", CLAIM_CORRECTION.format(what=what), True)
     if can_run and state["unrun"] and _take(key, "unverified"):
         return ("unverified", UNVERIFIED_CORRECTION.format(
             files=_quote_files(state["unrun"], cwd)), True)
