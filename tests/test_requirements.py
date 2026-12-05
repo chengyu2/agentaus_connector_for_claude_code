@@ -84,6 +84,7 @@ class Missing(unittest.TestCase):
                 mock.patch.object(requirements, "missing", return_value=[]), \
                 mock.patch.object(requirements, "degraded", return_value=["OCR for scanned PDFs (tesseract)"]), \
                 mock.patch.object(requirements, "skipped", return_value=["Office documents (LibreOffice)"]), \
+                mock.patch("agentaus_bridge.request_log._recording", False), \
                 mock.patch("uvicorn.run") as run, \
                 self.assertLogs("agentaus-bridge", level="INFO") as caught:
             entry.main(["--env-file", "/nonexistent/.env"])

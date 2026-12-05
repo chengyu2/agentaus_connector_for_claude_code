@@ -136,6 +136,9 @@ def main(argv: list[str] | None = None) -> int:
 
     import uvicorn
 
+    from .request_log import enable_recording
+
+    enable_recording()
     uvicorn.run(
         "agentaus_bridge.server:app",
         host=settings.host,
