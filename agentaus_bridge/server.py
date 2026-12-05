@@ -22,6 +22,7 @@ from fastapi.responses import JSONResponse
 
 from . import flight
 from . import graph
+from . import in_flight
 from . import sessions
 from . import throttle
 from .agentaus_turn import _handle_agentaus
@@ -37,6 +38,7 @@ from .translate import estimate_request_tokens
 from .upstream_http import _context_limit
 
 app = FastAPI(title="Agentaus bridge for Claude Code", docs_url=None, redoc_url=None)
+app.add_middleware(in_flight.InFlight)
 
 
 def _credential_key(headers: dict) -> str:
@@ -127,6 +129,7 @@ async def healthz() -> JSONResponse:
     return JSONResponse(
         {
             "status": "ok",
+            "in_flight": in_flight.COUNT,
             "agentaus_url": settings.agentaus_url,
             "agentaus_key_configured": bool(settings.agentaus_api_key),
             "passthrough": settings.passthrough_enabled,
