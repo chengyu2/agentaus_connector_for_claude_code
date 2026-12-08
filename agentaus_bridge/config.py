@@ -538,6 +538,16 @@ class Settings:
     agentaus_tool_ledger_limit: int = field(
         default_factory=lambda: _int("AGENTAUS_TOOL_LEDGER_LIMIT", 40)
     )
+    # Put the notes that change on every call - the ledger and task list above, the finish
+    # nudges, the plan once it joins mid-turn - after the newest message instead of in the
+    # system prompt, so consecutive calls of a tool loop share their prompt prefix and
+    # Agentaus' prompt cache covers it. Measured: with the notes in the system prompt the
+    # median call had 18% of its prompt cached, and a call took 4.7 s at the median with
+    # under 5k uncached tokens against 19.5 s with 100-200k. Not applied to ultracode
+    # (graph) turns. See tail_notes.py. False restores the system-prompt placement.
+    agentaus_stable_prefix: bool = field(
+        default_factory=lambda: _bool("AGENTAUS_STABLE_PREFIX", True)
+    )
     # Tokens of file content per search call. Agentaus's window is large and a helper
     # call carries no system prompt, so most of that window was going unused - and the
     # cost of NOT using it is not latency, it is call volume. Measured on an 89,579-token
@@ -715,9 +725,13 @@ class Settings:
         default_factory=lambda: _bool("AGENTAUS_PLAN_ASYNC", True)
     )
     # How long the turn's second request (the first after a tool result) may wait for a plan
-    # still being written; later requests never wait. 0: never wait.
+    # still being written; later requests never wait. 0: never wait. Was 30: measured on the
+    # live log, 25 waits had p50 8.5 s, p90 23.6 s, max 30 s - the tail was the planner
+    # queued behind other calls, not writing. 10 keeps the median wait whole and caps the
+    # tail; a plan that misses it joins a later call, which (with AGENTAUS_STABLE_PREFIX)
+    # no longer costs the cached prefix.
     agentaus_plan_wait_seconds: float = field(
-        default_factory=lambda: _float("AGENTAUS_PLAN_WAIT_SECONDS", 30.0)
+        default_factory=lambda: _float("AGENTAUS_PLAN_WAIT_SECONDS", 10.0)
     )
 
     # --- Agentaus compensation ------------------------------------------------------

@@ -115,6 +115,11 @@ def render(messages: list, *, limit: int = 40) -> str:
     return head + "\n".join(lines)
 
 
+def ledger_block(messages: list, *, limit: int = 40) -> str:
+    """The ledger and the task list as one block of text; "" when there is neither."""
+    return render(messages, limit=limit) + render_todos(messages)
+
+
 def with_ledger(system, messages: list, *, limit: int = 40):
     """Append the ledger, and the task list, to the system prompt being sent.
 
@@ -122,7 +127,7 @@ def with_ledger(system, messages: list, *, limit: int = 40):
     says what the model itself decided was left. Together they are the cheap half of
     "what next" - the half that does not require another model to guess at it.
     """
-    block = render(messages, limit=limit) + render_todos(messages)
+    block = ledger_block(messages, limit=limit)
     if not block:
         return system
     if system is None:

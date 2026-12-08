@@ -54,13 +54,14 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_DISTILL_RESULTS` | `false` | Condense oversized tool results before sending them. **Off by default** — see [Distillation](behaviours.md#distillation) |
 | `AGENTAUS_DISTILL_THRESHOLD_TOKENS` | `12000` | Results smaller than this are never touched |
 | `AGENTAUS_TOOL_LEDGER` | `true` | Append a derived list of tools already run to the system prompt. Costs no Agentaus calls |
+| `AGENTAUS_STABLE_PREFIX` | `true` | Send the notes that change on every call (ledger, task list, finish nudges, a mid-turn plan) after the newest message instead of in the system prompt, so consecutive calls share their prefix and Agentaus' prompt cache covers it. Ultracode turns keep the old placement |
 | `AGENTAUS_GROUNDING_CHECK` | `true` | Check a tool-derived answer against the tools actually run, and strip claims nothing supports |
 | `AGENTAUS_RESTORE_PERSISTED` | `true` | When the client truncates a tool result to a preview, read the file it saved instead |
 | `AGENTAUS_RESTORE_MAX_BYTES` | `400000` | Ceiling on what is read back |
 | `AGENTAUS_THINKING` | `true` | Plan the turn in a separate call before answering it |
 | `AGENTAUS_THINKING_VISIBLE` | `true` | Show that plan as a thinking block. `false` still uses it, but does not display it |
 | `AGENTAUS_PLAN_ASYNC` | `true` | Run the planner beside the turn's first call instead of before it; the plan joins every later request of the turn |
-| `AGENTAUS_PLAN_WAIT_SECONDS` | `30` | How long the first request after a tool result waits for a plan still being written. Later requests never wait |
+| `AGENTAUS_PLAN_WAIT_SECONDS` | `10` | How long the first request after a tool result waits for a plan still being written. Later requests never wait |
 | `AGENTAUS_GROUNDING_ONE_PASS` | `true` | The grounding check returns `GROUNDED` or the corrected answer in one call, instead of a verdict call and a rewrite call |
 | `AGENTAUS_OVERLAP_CHECKS` | `true` | Start the grounding check beside the stall check; it is cancelled if the turn is re-asked |
 | `AGENTAUS_BATCH_TOOLS` | `true` | Offer `run_tools`, whose argument is a list of tool calls, beside the real tools. Agentaus' API returns one tool call per reply and drops the rest; this lets one reply carry several. See `agentaus_bridge/batching.py` |
