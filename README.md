@@ -816,7 +816,7 @@ your message
 The planner runs beside the turn's first call rather than before it
 (`AGENTAUS_PLAN_ASYNC`). It used to hold that call back 8-57 s, and its plan reached
 only that one call. Now the first request after a tool result waits at most
-`AGENTAUS_PLAN_WAIT_SECONDS` (30) for a plan still being written, and the plan is capped
+`AGENTAUS_PLAN_WAIT_SECONDS` (10) for a plan still being written, and the plan is capped
 at twelve lines. Without that wait, a read-then-edit turn made its edit before the plan
 arrived, and repeated the slip the plan prevents: a renamed parameter still used under
 its old name.
@@ -1186,6 +1186,7 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_ZOOM` | `true` | Open a citation from a search result and read it in its section |
 | `AGENTAUS_DISTILL_RESULTS` | `false` | Condense oversized tool results before sending them. Off by default |
 | `AGENTAUS_TOOL_LEDGER` | `true` | Append a list of tools already run to the system prompt |
+| `AGENTAUS_STABLE_PREFIX` | `true` | Send per-call notes (ledger, nudges, mid-turn plan) after the newest message, not in the system prompt, so Agentaus' prompt cache holds across a tool loop. Not for ultracode |
 | `AGENTAUS_GROUNDING_CHECK` | `true` | Check a tool-derived answer against the tools actually run |
 | `AGENTAUS_THINKING` | `true` | Plan the turn in a separate call before answering it |
 | `AGENTAUS_THINKING_VISIBLE` | `true` | Show that plan as a thinking block |

@@ -921,7 +921,7 @@ def _where_files_go(body: dict) -> str:
 
 
 def guidance_for(body: dict, *, covered_by_skill: tuple = (), routing: bool = True,
-                 workflow_opt_in: bool | None = None) -> str:
+                 workflow_opt_in: bool | None = None, write_now: bool = True) -> str:
     """The notes that apply to this request.
 
     Tool discipline is included only when the request actually offers tools. Sending it
@@ -931,6 +931,9 @@ def guidance_for(body: dict, *, covered_by_skill: tuple = (), routing: bool = Tr
     The reporting contract is added only once the turn has actually run something over
     data, for the same reason and on the same evidence: it is the turn that writes up a
     result, and on every other turn it is advice that cannot be followed.
+
+    `write_now=False` leaves out `write_now_note`, which changes on every call once it
+    applies; the caller then sends it after the newest message (see tail_notes.py).
     """
     from .config import settings as _settings
     diet = _settings.agentaus_prompt_diet
@@ -976,8 +979,8 @@ def guidance_for(body: dict, *, covered_by_skill: tuple = (), routing: bool = Tr
     if ran_an_analysis(body) and "analyse-data" not in covered_by_skill:
         notes += ANALYSIS_GUIDANCE
     routed = routing_section(body) if routing else ""
-    return (prompt_style.headings(notes) + write_now_note(body, working_directory_of(body))
-            + routed + selection)
+    late = write_now_note(body, working_directory_of(body)) if write_now else ""
+    return prompt_style.headings(notes) + late + routed + selection
 
 
 def with_skill_descriptions(body: dict) -> tuple[dict, int]:
@@ -1177,7 +1180,7 @@ def skill_listing(body: dict) -> list[tuple[str, str]]:
 
 
 def with_guidance(system, body: dict | None = None, *, routing: bool = True,
-                  workflow_opt_in: bool | None = None) -> object:
+                  workflow_opt_in: bool | None = None, write_now: bool = True) -> object:
     """Append the applicable operating notes, and any documented procedure, to the prompt.
 
     The procedure is injected rather than offered. See `agentaus_bridge.skills` for the
@@ -1191,7 +1194,7 @@ def with_guidance(system, body: dict | None = None, *, routing: bool = True,
     root = skills.locate(system, body) if wanted else None
     present = tuple(n for n in wanted if n in skills.available(root)) if root else ()
     notes = guidance_for(body, covered_by_skill=present, routing=routing,
-                         workflow_opt_in=workflow_opt_in)
+                         workflow_opt_in=workflow_opt_in, write_now=write_now)
     if present:
         notes += skills.render(root, list(present))
     if system is None:
@@ -2036,6 +2039,18 @@ _SKILL_STEP = ("Begin the plan with these two lines, before anything else:\n\n"
                "choose one whenever it fits.")
 
 
+def plan_notice(plan: str, *, mid_turn: bool = False) -> str:
+    """The plan as the model is shown it: a one-line framing, then the plan. "" for none."""
+    if not plan or not plan.strip():
+        return ""
+    if mid_turn:
+        return ("[Your plan for this turn, written when it started. The conversation shows the "
+                "steps you have already taken: carry on from where you are, do not repeat them, "
+                "and revise the plan if what you found contradicts it.]\n" + plan.strip())
+    return ("[Your plan for this turn, which you wrote just now. Follow it, and revise "
+            "it if what you find contradicts it.]\n" + plan.strip())
+
+
 def with_plan(system, plan: str, *, mid_turn: bool = False) -> object:
     """Fold the plan into the system prompt for the answer call.
 
@@ -2046,14 +2061,7 @@ def with_plan(system, plan: str, *, mid_turn: bool = False) -> object:
     """
     if not plan or not plan.strip():
         return system
-    notice = (
-        "\n\n[Your plan for this turn, written when it started. The conversation shows the "
-        "steps you have already taken: carry on from where you are, do not repeat them, and "
-        "revise the plan if what you found contradicts it.]\n" + plan.strip()
-    ) if mid_turn else (
-        "\n\n[Your plan for this turn, which you wrote just now. Follow it, and revise "
-        "it if what you find contradicts it.]\n" + plan.strip()
-    )
+    notice = "\n\n" + plan_notice(plan, mid_turn=mid_turn)
     if system is None:
         return notice.strip()
     if isinstance(system, str):

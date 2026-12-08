@@ -31,6 +31,7 @@ from . import plans
 from . import read_first
 from . import repair
 from . import sessions
+from . import tail_notes
 from . import tool_handling
 from . import tools as bridge_tools
 from . import upstream_http
@@ -40,6 +41,7 @@ from .augment import (
     focus_tools,
     is_subagent_turn,
     mid_tool_loop,
+    plan_notice,
     should_think,
     with_guidance,
     with_library_skills,
@@ -50,6 +52,7 @@ from .augment import (
     working_directory_of,
     worth_reviewing,
     worth_reviewing_turn,
+    write_now_note,
     writes_before_workflow,
 )
 from .bridge_responses import (
@@ -80,7 +83,7 @@ from .helper_calls import (
     _grounding_applies,
     _without_bridge_tools,
 )
-from .ledger import with_ledger
+from .ledger import ledger_block, with_ledger
 from .request_log import _Phase, rlog, record_usage
 from .stream_delivery import _answer_buffered, _heartbeat, _keepalive, _relay, _waiting
 from .tool_handling import (
@@ -208,6 +211,19 @@ async def _handle_agentaus(
     turn_key = plans.turn_key(sessions.session_of(request.headers), _user_texts(received))
     # The library skills prepare() offered - the calls the bridge must answer itself.
     library_holder: dict = {"names": frozenset()}
+    # The per-call notes prepare() put after the newest message (tail_notes.py). Kept out of
+    # the prepared body, whose last user message the checks read as the user's words, and
+    # added again wherever a payload is rebuilt from that body.
+    notes_holder: dict = {"notes": []}
+
+    def on_the_wire(current: dict) -> dict:
+        """`current` translated for Agentaus, with this request's per-call notes."""
+        return anthropic_request_to_agentaus(
+            tail_notes.attach(current, notes_holder["notes"])[0],
+            system_prompt_overwrite=settings.system_prompt_overwrite,
+            # Streamed upstream whatever the client asked: see config.upstream_stream.
+            stream=settings.upstream_stream,
+        )
 
     async def prepare(
         current: dict, scale: float = 1.0, on_plan_piece=None, on_note=None
@@ -218,6 +234,9 @@ async def _handle_agentaus(
         conversation, which is why the streaming path runs this *inside* the response
         generator rather than before it - see the note there.
         """
+        # A refit prepares its own prepared body again: drop the notes it carries, so the
+        # new ones are not added beside them. See tail_notes.py.
+        current = tail_notes.strip(current)
         # A `.docx` read by Claude Code's own Read tool arrives as zip noise, because
         # that tool runs on the client and a `.docx` is a zip. Fix it before anything
         # else looks at it - distillation would otherwise spend model calls condensing
@@ -310,6 +329,13 @@ async def _handle_agentaus(
         ledger_source = list(current.get("messages") or [])
         # Same reason: compaction can summarise away the "ultracode: ..." that opted in.
         opted_in = workflow_opted_in(current)
+        # Notes that change from call to call go after the newest message rather than into the
+        # system prompt, so the prompt's prefix - and Agentaus' cache of it - holds across the
+        # tool loop. Not for ultracode: its main loop and graph agents keep their prompts as
+        # they were. See tail_notes.py.
+        tail: list[str] | None = (
+            [] if settings.agentaus_stable_prefix and not opted_in
+            and not graph.is_graph_task(current) and not _graph_main_loop(current) else None)
 
         before = estimate_request_tokens(current)
         if before + reserved > int(limit * settings.compact_fraction(limit)):
@@ -362,10 +388,13 @@ async def _handle_agentaus(
             fitted = diet.slim(fitted)
 
         if settings.agentaus_tool_ledger:
-            fitted = {**fitted, "system": with_ledger(
-                fitted.get("system"), ledger_source,
-                limit=settings.agentaus_tool_ledger_limit,
-            )}
+            if tail is not None:
+                tail.append(ledger_block(ledger_source, limit=settings.agentaus_tool_ledger_limit))
+            else:
+                fitted = {**fitted, "system": with_ledger(
+                    fitted.get("system"), ledger_source,
+                    limit=settings.agentaus_tool_ledger_limit,
+                )}
 
         # Many calls in, and the file the request asked for still does not exist: say so
         # where the model reads it on every step. Measured: a Q&A turn read files one at a
@@ -381,7 +410,10 @@ async def _handle_agentaus(
                 if settings.agentaus_rewrite_nudge:
                     nudge += finish.rewrite_nudge(list(received.get("messages") or []),
                                                   working_directory_of(received))
-                if nudge:
+                if nudge and tail is not None:
+                    tail.append(nudge)
+                    rlog(logging.INFO, "finish nudge: %d chars", len(nudge))
+                elif nudge:
                     system = fitted.get("system")
                     if isinstance(system, list):
                         system = list(system) + [{"type": "text", "text": nudge.strip()}]
@@ -395,7 +427,9 @@ async def _handle_agentaus(
         if settings.agentaus_guidance:
             fitted = {**fitted, "system": with_guidance(
                 fitted.get("system"), fitted, routing=settings.agentaus_skill_routing,
-                workflow_opt_in=opted_in)}
+                workflow_opt_in=opted_in, write_now=tail is None)}
+            if tail is not None and fitted.get("tools") and not is_subagent_turn(fitted):
+                tail.append(write_now_note(fitted, working_directory_of(fitted)))
 
         # A graph subagent's prompt already carries exactly the context the graph chose;
         # the whole request on top would undo the point of a small prompt.
@@ -426,8 +460,11 @@ async def _handle_agentaus(
                 found = plans.ready(turn_key)
                 if found is not None:
                     text, first = found
-                    fitted = {**fitted, "system": with_plan(fitted.get("system"), text,
-                                                            mid_turn=True)}
+                    if tail is not None:
+                        tail.append(plan_notice(text, mid_turn=True))
+                    else:
+                        fitted = {**fitted, "system": with_plan(fitted.get("system"), text,
+                                                                mid_turn=True)}
                     if first:
                         # Shown to the user once, the first time a call follows it.
                         plan_holder["text"] = text
@@ -438,7 +475,10 @@ async def _handle_agentaus(
             if plan_holder["text"] is None:
                 with _Phase("planning"):
                     plan_holder["text"] = await helper_calls._plan_turn(client, fitted, on_plan_piece)
-            fitted = {**fitted, "system": with_plan(fitted.get("system"), plan_holder["text"])}
+            if tail is not None:
+                tail.append(plan_notice(plan_holder["text"] or ""))
+            else:
+                fitted = {**fitted, "system": with_plan(fitted.get("system"), plan_holder["text"])}
 
         # A graph agent past its time is asked for its result, with no tools to keep going.
         # Last, so nothing after it puts tools back. The clock was read off the request as
@@ -446,12 +486,21 @@ async def _handle_agentaus(
         if clock["over"]:
             fitted = graph.time_up(fitted)
 
-        built = anthropic_request_to_agentaus(
-            fitted,
-            system_prompt_overwrite=settings.system_prompt_overwrite,
-            # Streamed upstream whatever the client asked: see config.upstream_stream.
-            stream=settings.upstream_stream,
-        )
+        notes_holder["notes"] = []
+        if tail and not tail_notes.attach(fitted, tail)[1]:
+            # Ends on an assistant prefill: the notes go where they always went.
+            block = "\n\n".join(t.strip() for t in tail if t and t.strip())
+            if block:
+                system = fitted.get("system")
+                if isinstance(system, list):
+                    system = list(system) + [{"type": "text", "text": block}]
+                else:
+                    system = ((system or "") + "\n\n" + block).strip()
+                fitted = {**fitted, "system": system}
+        elif tail:
+            notes_holder["notes"] = tail
+
+        built = on_the_wire(fitted)
         if settings.log_bodies:
             rlog(logging.INFO, "-> agentaus payload: %s", json.dumps(built)[: settings.log_body_chars])
         return fitted, built
@@ -515,11 +564,7 @@ async def _handle_agentaus(
                 body = await context_window._fit_to_window(
                     request, body, limit=_context_limit(), reserve=reserved, scale=scale
                 )
-                payload = anthropic_request_to_agentaus(
-                    body,
-                    system_prompt_overwrite=settings.system_prompt_overwrite,
-                    stream=settings.upstream_stream,
-                )
+                payload = on_the_wire(body)
 
             if upstream.status_code >= 400:
                 if upstream.status_code in _RETRYABLE_STATUS and stop_retrying():
@@ -714,11 +759,7 @@ async def _handle_agentaus(
         body = await context_window._fit_to_window(
             request, body, limit=_context_limit(), reserve=reserved, scale=scale
         )
-        return anthropic_request_to_agentaus(
-            body,
-            system_prompt_overwrite=settings.system_prompt_overwrite,
-            stream=settings.upstream_stream,
-        )
+        return on_the_wire(body)
 
     # Compaction is deliberately deferred into the generator rather than done here.
     # On a long conversation it takes a minute or more, and until this function

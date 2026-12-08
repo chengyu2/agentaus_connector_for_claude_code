@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import httpx  # noqa: E402
 
 import stub_server  # noqa: E402
-from agentaus_bridge import finish, plans, server, syntax  # noqa: E402
+from agentaus_bridge import finish, plans, server, syntax, tail_notes  # noqa: E402
 from agentaus_bridge.augment import grounding_revision, with_plan  # noqa: E402
 from agentaus_bridge.config import settings  # noqa: E402
 from agentaus_bridge import agentaus_stream, agentaus_turn, gate, helper_calls  # noqa: E402
@@ -50,8 +50,11 @@ class _Upstream(BaseHTTPRequestHandler):
         planning = "Plan the turn below" in raw
         kind = ("plan" if planning else "classify" if "Its turn ended with this reply" in raw
                 else "ground" if "could not possibly know" in raw else "main")
+        # What the bridge adds to the prompt: the system message, and the per-call notes that
+        # AGENTAUS_STABLE_PREFIX moves after the newest message (tail_notes.py).
         system = " ".join(m.get("content") or "" for m in body.get("messages") or []
-                          if m.get("role") == "system" and isinstance(m.get("content"), str))
+                          if isinstance(m.get("content"), str) and (
+                              m.get("role") == "system" or tail_notes.MARK in m["content"]))
         CALLS.append({"at": time.monotonic(), "planning": planning, "system": system,
                       "kind": kind})
         if planning:
