@@ -20,8 +20,10 @@ never have to appear in the answer.
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextvars
 import fnmatch
+import hashlib
 import logging
 import os
 import re
@@ -63,6 +65,26 @@ _TERM_UBIQUITY_CEILING = 0.5
 # never go below a size small enough to be answerable at all.
 _MIN_CHUNK_TOKENS = 3000
 _learned_chunk_ceiling: int | None = None
+
+# Excerpt answers keyed by (sha1 of body, start, end, normalised query). The path is
+# deliberately NOT part of the key: the same file content in a sibling worktree must hit,
+# and the returned header is rebuilt with the current path. A changed file misses because
+# its body hash changes.
+_search_cache: collections.OrderedDict = collections.OrderedDict()
+
+
+def _normalise_query(query: str) -> str:
+    return re.sub(r"\s+", " ", query.strip().lower())
+
+
+def reset_search_cache() -> None:
+    """Drop every cached excerpt answer. For tests."""
+    _search_cache.clear()
+
+
+def _search_cache_key(body: str, start: int, end: int, query: str) -> tuple:
+    return (hashlib.sha1(body.encode("utf-8", "replace")).hexdigest(),
+            start, end, _normalise_query(query))
 
 
 def effective_chunk_tokens() -> int:
@@ -1117,8 +1139,18 @@ async def run_search(
     if not chunks:
         return f"Nothing readable to search under {path}."
 
+    cache_hits = {"n": 0}
+
     async def look(piece: tuple[str, int, int, str], depth: int = 0) -> str:
         chunk_path, start, end, body = piece
+        key = _search_cache_key(body, start, end, query)
+        if settings.agentaus_search_cache_entries > 0 and key in _search_cache:
+            _search_cache.move_to_end(key)
+            cache_hits["n"] += 1
+            cached = _search_cache[key]
+            if not cached:
+                return ""
+            return f"--- {chunk_path}:{start}-{end} ---\n{cached}"
         prompt = CHUNK_INSTRUCTION.format(
             path=chunk_path, start=start, end=end, query=query, body=body
         )
@@ -1150,8 +1182,14 @@ async def run_search(
         note_capacity_success(size)
         answer = normalise_identifiers((answer or "").strip())
         if not answer or answer.upper().strip().rstrip(".") == "NONE":
-            return ""
-        return f"--- {chunk_path}:{start}-{end} ---\n{answer}"
+            result = ""
+        else:
+            result = f"--- {chunk_path}:{start}-{end} ---\n{answer}"
+        if settings.agentaus_search_cache_entries > 0:
+            while len(_search_cache) >= settings.agentaus_search_cache_entries:
+                _search_cache.popitem(last=False)
+            _search_cache[key] = answer if result else ""
+        return result
 
     # Read the excerpts under a soft deadline: keep every result that arrives, and stop
     # waiting once the tool deadline is near, once the configured budget is spent, or
@@ -1202,6 +1240,9 @@ async def run_search(
     unread = [piece for piece, task in zip(chunks, tasks) if task in pending]
     results = [task.result() for task in tasks if task not in pending]
     hits = [r for r in results if r.strip()]
+    if cache_hits["n"]:
+        rlog(logging.INFO, "search %r cache hit %d/%d",
+             query[:60], cache_hits["n"], len(chunks))
     if unread:
         rlog(logging.INFO, "search %r partial %d/%d after %.0fs",
              query[:60], len(chunks) - len(unread), len(chunks), time.monotonic() - started)
