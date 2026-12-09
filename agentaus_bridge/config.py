@@ -625,6 +625,13 @@ class Settings:
     agentaus_search_straggler_factor: float = field(
         default_factory=lambda: _float("AGENTAUS_SEARCH_STRAGGLER_FACTOR", 3.0)
     )
+    # A straggler is never cut off sooner than this after the last excerpt got a slot.
+    # Early answers are often cheap NONEs, and one Agentaus read takes about 30 s at the
+    # median. Measured: 90 s cut half as many searches short but scored lower (F1 0.708 vs
+    # 0.751 on answered questions, 7 vs 6 failures of 24), so the default stays at 30 s.
+    agentaus_search_straggler_floor_seconds: float = field(
+        default_factory=lambda: _float("AGENTAUS_SEARCH_STRAGGLER_FLOOR", 30.0)
+    )
     # Below this many shortlisted files, distrust the shortlist and read everything.
     # This is the case a keyword prefilter gets wrong: the words simply are not there.
     agentaus_search_min_candidates: int = field(

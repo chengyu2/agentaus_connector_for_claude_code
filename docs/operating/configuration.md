@@ -37,6 +37,9 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_WEB_SEARCH` | `true` | Offer `agentaus_web_search`, which drives Agentaus' own web search. Claude Code's `WebSearch` is dropped in translation, so without this an Agentaus turn cannot search the web at all |
 | `AGENTAUS_SEARCH_CHUNK_TOKENS` | `8000` | File content per search call. Measured: 4000 costs 48s/16 calls, 8000 costs 29s/10, 16000 costs 22s/4 — all find the same facts, but bigger chunks quote less back |
 | `AGENTAUS_SEARCH_MAX_CHUNKS` | `120` | Ceiling on calls for one search. Truncation is reported in the result, never silent |
+| `AGENTAUS_SEARCH_SOFT_DEADLINE` | `180` | Seconds a search waits for its excerpts before returning the ones that answered and naming the rest. `0` turns it off |
+| `AGENTAUS_SEARCH_STRAGGLER_FACTOR` | `3` | Once every excerpt has a slot and half have answered, stop waiting after this many times the first answer's time. `0` turns it off |
+| `AGENTAUS_SEARCH_STRAGGLER_FLOOR` | `30` | The straggler rule never stops waiting sooner than this many seconds after the last excerpt started |
 | `AGENTAUS_SEARCH_MIN_CANDIDATES` | `3` | Below this many shortlisted files, distrust the shortlist and read everything |
 | `AGENTAUS_SEARCH_MAX_FILE_BYTES` | `1048576` | Skip files larger than this |
 | `AGENTAUS_SEARCH_ROOTS` | *(empty)* | Colon-separated (`;` on Windows) directories search may read. Empty confines reads to the request's working directory (the bridge process's cwd when none was named), plus the bridge's skill library |

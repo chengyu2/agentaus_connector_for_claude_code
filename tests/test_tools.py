@@ -834,16 +834,18 @@ class TestSoftDeadline(unittest.TestCase):
 
     def _settings(self, soft: float, straggler: float, floor: float = 30.0):
         previous = (settings.agentaus_search_soft_deadline_seconds,
-                    settings.agentaus_search_straggler_factor, tools._STRAGGLER_FLOOR_SECONDS)
+                    settings.agentaus_search_straggler_factor,
+                    settings.agentaus_search_straggler_floor_seconds)
         settings.agentaus_search_soft_deadline_seconds = soft
         settings.agentaus_search_straggler_factor = straggler
-        tools._STRAGGLER_FLOOR_SECONDS = floor
+        settings.agentaus_search_straggler_floor_seconds = floor
         self.addCleanup(self._restore, previous)
 
     @staticmethod
     def _restore(previous):
         (settings.agentaus_search_soft_deadline_seconds,
-         settings.agentaus_search_straggler_factor, tools._STRAGGLER_FLOOR_SECONDS) = previous
+         settings.agentaus_search_straggler_factor,
+         settings.agentaus_search_straggler_floor_seconds) = previous
 
     @staticmethod
     def _caller(slow_file: str | None, state: dict):

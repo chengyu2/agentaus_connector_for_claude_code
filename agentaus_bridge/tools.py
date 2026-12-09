@@ -41,9 +41,6 @@ from .tokens import count_tokens
 
 log = logging.getLogger("agentaus-bridge")
 
-# A straggler is never cut off sooner than this after the excerpt reads start: early
-# answers are often the cheap NONEs, and 3x a 2-second NONE is no measure of patience.
-_STRAGGLER_FLOOR_SECONDS = 30.0
 
 Caller = Callable[[str], Awaitable[str]]
 
@@ -1180,7 +1177,7 @@ async def run_search(
             # every excerpt has had a gate slot, the slow ones are queued, not slow.
             if (straggler > 0 and first_took is not None and len(began) >= len(tasks)
                     and (len(tasks) - len(pending)) * 2 >= len(tasks)):
-                patience = max(began) + max(_STRAGGLER_FLOOR_SECONDS, straggler * first_took)
+                patience = max(began) + max(settings.agentaus_search_straggler_floor_seconds, straggler * first_took)
                 stop = patience if stop is None else min(stop, patience)
             if stop is not None and now >= stop:
                 break
