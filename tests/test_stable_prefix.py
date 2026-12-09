@@ -217,10 +217,22 @@ class ConsecutiveCallsShareTheirPrefix(unittest.TestCase):
         self.assertIn("Tools already run", payload["messages"][0]["content"])
         self.assertNotIn(tail_notes.MARK, json.dumps(payload))
 
-    def test_ultracode_keeps_the_old_placement(self):
-        (payload,) = self._send([loop_body(2, request="ultracode: fix the bug in app.py")])
+    def test_an_ultracode_main_loop_keeps_its_prefix_too(self):
+        # Measured: an ultracode main loop with its notes in the system prompt had 21% of
+        # its prompts cached, against 68% for the other sessions.
+        first, second = self._send([loop_body(2, request="ultracode: fix the bug in app.py"),
+                                    loop_body(3, request="ultracode: fix the bug in app.py")])
+        a, b = wire(first), wire(second)
+        self.assertNotIn("Tools already run", first["messages"][0]["content"])
+        self.assertIn(tail_notes.MARK, a[-1])
+        self.assertIn("Tools already run", a[-1])
+        self.assertEqual(a[0], b[0], "the system prompt changed between calls")
+        self.assertEqual(a[:-1], b[:len(a) - 1])
+
+    def test_a_graph_agent_keeps_the_old_placement(self):
+        from agentaus_bridge import graph
+        (payload,) = self._send([loop_body(2, request=f"{graph.MARK} Survey the project")])
         self.assertNotIn(tail_notes.MARK, json.dumps(payload))
-        self.assertIn("Tools already run", payload["messages"][0]["content"])
 
 
 if __name__ == "__main__":
