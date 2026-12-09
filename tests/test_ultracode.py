@@ -1860,5 +1860,61 @@ class RewritesSeeTheWholeAnswer(unittest.TestCase):
         self.assertFalse(helper_calls._too_long_to_rewrite("short", "self-review"))
 
 
+
+class GraphPrepReadsOnlyTheTasksDocuments(unittest.TestCase):
+    """Measured (8 Dec 2026, LCD-2036): graph prep for a code ticket read a load-test
+    interview, a test-data .docx and an unrelated security review PDF, and gave them to the
+    agents as the task's documents."""
+
+    def repo(self, sources: int = 25, git: bool = True) -> str:
+        import shutil
+        cwd = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cwd, True)
+        if git:
+            os.makedirs(os.path.join(cwd, ".git"))
+        for i in range(sources):
+            with open(os.path.join(cwd, f"m{i}.py"), "w") as fh:
+                fh.write("x = 1\n")
+        return cwd
+
+    FILES = ["apps/dm/test/data/instances/test_doc.docx", "load_test/run/bully_interview.docx",
+             "documentation/mcp/mcphub_security_review.pdf", "docs/design.docx"]
+
+    def files(self, sources: int = 25) -> list:
+        return self.FILES + [f"m{i}.py" for i in range(sources)]
+
+    def test_a_code_base_reads_no_document_the_task_does_not_name(self):
+        cwd = self.repo()
+        self.assertEqual(graph._task_documents(cwd, self.files(), "fix the retry in m3.py"), [])
+
+    def test_a_code_base_reads_the_document_the_task_names(self):
+        cwd = self.repo()
+        self.assertEqual(
+            graph._task_documents(cwd, self.files(), "Implement what docs/design.docx asks"),
+            ["docs/design.docx"])
+        self.assertEqual(
+            graph._task_documents(cwd, self.files(), "see bully_interview.docx"),
+            ["load_test/run/bully_interview.docx"])
+
+    def test_a_document_folder_keeps_its_documents_but_not_test_data(self):
+        cwd = self.repo(sources=2, git=False)
+        self.assertEqual(graph._task_documents(cwd, self.files(2), "answer the RFQ"),
+                         ["documentation/mcp/mcphub_security_review.pdf", "docs/design.docx"])
+
+    def test_prepare_hands_the_agents_no_fixture_documents(self):
+        import shutil
+        import zipfile
+        cwd = self.repo()
+        self.addCleanup(shutil.rmtree, graph.scratch_of(cwd), True)
+        path = os.path.join(cwd, "test", "data", "x.docx")
+        os.makedirs(os.path.dirname(path))
+        w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("word/document.xml", f'<w:document {w}><w:body><w:p><w:r>'
+                       f'<w:t>Interview notes</w:t></w:r></w:p></w:body></w:document>')
+        self.assertEqual(graph.prepare(cwd, "fix the bug in m1.py")["texts"], [])
+        named = graph.prepare(cwd, "summarise test/data/x.docx into m1.py")["texts"]
+        self.assertEqual([t["source"] for t in named], [os.path.join("test", "data", "x.docx")])
+
 if __name__ == "__main__":
     unittest.main()

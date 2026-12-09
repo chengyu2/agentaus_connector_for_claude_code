@@ -98,7 +98,7 @@ def expand(call: dict, task: str, cwd: str | None, started_at: float | None = No
                  "total_ms": total_ms(started_at),
                  # A writer's limit as the bridge enforces it, plus the same 120 s margin.
                  "writer_ms": (settings.agentaus_graph_writer_max_s + 120) * 1000,
-                 **({"skills": SKILLS, **prepare(cwd)} if dynamic else {})},
+                 **({"skills": SKILLS, **prepare(cwd, task or "")} if dynamic else {})},
     }
     log.info("workflow: running the agent graph for a %d-char request", len(task or ""))
     return {**call, "arguments": json.dumps(expanded)}
@@ -245,9 +245,57 @@ def _document_text(path: str) -> str:
     return docx_text(path) if lower.endswith(".docx") else pptx_text(path)
 
 
-def _texts(cwd: str, files: list[str], inputs: str) -> list:
+# Folders whose documents are a code base's test data, never the task's documents - unless the
+# task names them. Measured (8 Dec 2026, LCD-2036): graph prep for a code ticket in
+# inference_server read bully_interview.docx (load_test/), test_doc.docx (test/data/) and an
+# unrelated security review PDF, and handed all of them to the agents as the task's documents.
+_FIXTURE_DIRS = frozenset({
+    "test", "tests", "testing", "fixtures", "fixture", "__fixtures__", "test_data", "testdata",
+    "test-data", "load_test", "load-test", "loadtest", "e2e", "spec", "specs", "__tests__",
+    "samples", "sample_data", "mocks", "__mocks__"})
+_SOURCE_SUFFIXES = (".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".kt", ".cs",
+                    ".rb", ".php", ".swift", ".c", ".cc", ".cpp", ".h", ".hpp", ".scala", ".sql")
+# A VCS root with at least this many source files is a code base: only the documents the task
+# names are its documents. Below it (a tender folder kept in git, a toy) every document counts.
+_CODE_BASE_FILES = 20
+
+
+def _named_in(task: str, rel: str) -> bool:
+    lowered = (task or "").lower()
+    if not lowered:
+        return False
+    rel = rel.replace(os.sep, "/").lower()
+    return rel in lowered or os.path.basename(rel) in lowered
+
+
+def _task_documents(cwd: str, files: list[str], task: str = "") -> list[str]:
+    """The documents that belong to this task: not a code base's test data, and in a code
+    base only those the task names."""
+    docs = [f for f in files if f.lower().endswith((".docx", ".pdf", ".pptx"))]
+    code_base = (os.path.exists(os.path.join(cwd, ".git"))
+                 and sum(1 for f in files if f.lower().endswith(_SOURCE_SUFFIXES))
+                 >= _CODE_BASE_FILES)
+    kept = []
+    for rel in docs:
+        if _named_in(task, rel):
+            kept.append(rel)
+            continue
+        if code_base:
+            continue
+        parts = rel.replace(os.sep, "/").lower().split("/")[:-1]
+        if any(p in _FIXTURE_DIRS for p in parts):
+            continue
+        kept.append(rel)
+    if len(kept) < len(docs):
+        log.info("graph prep: %d of %d document(s) are the task's (%s)", len(kept), len(docs),
+                 "a code base: only those the task names" if code_base
+                 else "test data left out")
+    return kept
+
+
+def _texts(cwd: str, files: list[str], inputs: str, task: str = "") -> list:
     out = []
-    for rel in [f for f in files if f.lower().endswith((".docx", ".pdf", ".pptx"))][:_MAX_DOCUMENTS]:
+    for rel in _task_documents(cwd, files, task)[:_MAX_DOCUMENTS]:
         try:
             text = _document_text(os.path.join(cwd, rel))
         except Exception as exc:  # noqa: BLE001 - one unreadable file is not the run's problem
@@ -427,9 +475,11 @@ def _set_aside(scratch: str) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def prepare(cwd: str | None) -> dict:
+def prepare(cwd: str | None, task: str = "") -> dict:
     """The args the bridge adds for the dynamic graph: pristine, texts, questions, functions,
-    constants, examples. Best effort - a step that fails is logged and left out, never raised."""
+    constants, examples. Best effort - a step that fails is logged and left out, never raised.
+
+    `task` is the request: in a code base only the documents it names are read."""
     extra: dict = {"pristine": "", "texts": [], "questions": [], "functions": [], "constants": [],
                    "examples": ""}
     if not cwd or not os.path.isdir(cwd):
@@ -447,7 +497,7 @@ def prepare(cwd: str | None) -> dict:
     # middle of a path ("...-dyn\pristine/notify.py") is one more thing for Git Bash to misread.
     steps = (
         ("pristine", lambda: _snapshot(cwd, files, f"{scratch}/pristine")),
-        ("texts", lambda: _texts(cwd, files, f"{scratch}/inputs")),
+        ("texts", lambda: _texts(cwd, files, f"{scratch}/inputs", task)),
         ("questions", lambda: _questions(cwd, files, extra["texts"])),
         ("inventory", lambda: _inventory(cwd, files)),
         ("examples", lambda: _write(f"{scratch}/examples.py", EXAMPLES_SCRIPT)),
