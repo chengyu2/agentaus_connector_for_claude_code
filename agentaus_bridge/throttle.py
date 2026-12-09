@@ -16,6 +16,17 @@ default 10). A 5xx, 429 or transport failure halves it, never below AGENTAUS_UPS
 level itself, and at least AGENTAUS_UPSTREAM_RAMP_SECONDS since the last change - raises it by
 one, back up to the ceiling.
 
+One overload event cuts the limit once, not once per call it failed. A call sent before the last
+cut says nothing new when it fails - it was part of the load that was already answered - so it
+does not cut again, the way TCP cuts its window once per round trip. Measured (8 Dec 2026,
+13:33:58): eight helper streams went idle in the same second and took the limit 10 -> 5 -> 2
+for every client, then 3.5 minutes to climb back.
+
+Background calls (the bridge's own distillation and quality passes, see gate.hold) leave
+AGENTAUS_UPSTREAM_FOREGROUND_RESERVE slots (default 2) to the turns clients are waiting on.
+gate.py caps them at a fixed AGENTAUS_MAX_CONCURRENCY, which is no reserve at all once the
+limit has narrowed below it.
+
 A failure that says something about one request rather than about the upstream does not narrow
 it: a "time is up, report now" turn (see graph.time_up), and a retry of a request that already
 got a gateway failure. Measured (d10-d14): time-up turns got a 524 20-50% of the time, ordinary
@@ -60,18 +71,26 @@ REQUEST_KIND: contextvars.ContextVar[str] = contextvars.ContextVar("request_kind
 # queue time - the read timeout is 300 s - so the watcher must be able to tell the two apart.
 WAIT_STATE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("wait_state", default=None)
 
+# Set by gate.hold for "background" work: a call no client is waiting on. Such a call waits
+# for a slot while fewer than AGENTAUS_UPSTREAM_FOREGROUND_RESERVE would stay free.
+BACKGROUND: contextvars.ContextVar[bool] = contextvars.ContextVar("background", default=False)
+
 
 class AdaptiveLimit:
     """A semaphore whose size halves on failure and climbs back one step at a time."""
 
     def __init__(self, ceiling: int, ramp_seconds: float, clock=time.monotonic,
-                 floor: int = 2) -> None:
+                 floor: int = 2, reserve: int = 0) -> None:
         self.ceiling = max(1, ceiling)
         self.floor = max(1, min(floor, self.ceiling))
         self.limit = self.ceiling
         self.ramp_seconds = max(0.0, ramp_seconds)
+        self.reserve = max(0, reserve)
         self._clock = clock
         self._changed = clock()
+        # When the limit was last cut - not when it last changed: a recovery step must not
+        # excuse the failures of calls sent before it.
+        self._narrowed_at = float("-inf")
         self._streak = 0
         self._busy = 0
         self._cond: asyncio.Condition | None = None
@@ -87,20 +106,31 @@ class AdaptiveLimit:
     def busy(self) -> int:
         return self._busy
 
-    async def acquire(self) -> None:
+    def _room(self, background: bool) -> int:
+        """How many calls of this kind may be in flight: the limit, less the foreground
+        reserve for background work (always at least one)."""
+        if not background:
+            return self.limit
+        return max(1, self.limit - min(self.reserve, self.limit - 1))
+
+    async def acquire(self, background: bool = False) -> float:
+        """Take a slot. Returns when it was taken, on this limit's clock - pass it to
+        `release` as `sent_at`."""
         cond = self._condition()
         async with cond:
-            await cond.wait_for(lambda: self._busy < self.limit)
+            await cond.wait_for(lambda: self._busy < self._room(background))
             self._busy += 1
+        return self._clock()
 
-    async def release(self, ok: bool, kind: str = "normal") -> None:
+    async def release(self, ok: bool, kind: str = "normal",
+                      sent_at: float | None = None) -> None:
         cond = self._condition()
         async with cond:
             self._busy = max(0, self._busy - 1)
-            self._record(ok, kind)
+            self._record(ok, kind, sent_at)
             cond.notify_all()
 
-    def _record(self, ok: bool, kind: str = "normal") -> None:
+    def _record(self, ok: bool, kind: str = "normal", sent_at: float | None = None) -> None:
         now = self._clock()
         if not ok:
             if kind != "normal":
@@ -108,10 +138,17 @@ class AdaptiveLimit:
                 log.info("upstream failure on a %s request; the limit stays at %d",
                          kind.replace("_", "-"), self.limit)
                 return
+            if sent_at is not None and sent_at < self._narrowed_at:
+                # Sent before the last cut: part of the load that cut already answered.
+                log.debug("upstream failure of a call sent before the last cut; the limit "
+                          "stays at %d", self.limit)
+                self._streak = 0
+                return
             narrowed = max(self.floor, self.limit // 2)
             if narrowed != self.limit:
                 log.warning("upstream overloaded: %d concurrent call(s) -> %d (%s)",
                             self.limit, narrowed, health().by_width_line())
+                self._narrowed_at = now
             self.limit, self._streak, self._changed = narrowed, 0, now
             return
         self._streak += 1
@@ -131,7 +168,8 @@ def limit() -> AdaptiveLimit:
     if _limit is None:
         _limit = AdaptiveLimit(settings.agentaus_upstream_concurrency,
                                settings.agentaus_upstream_ramp_seconds,
-                               floor=settings.agentaus_upstream_floor)
+                               floor=settings.agentaus_upstream_floor,
+                               reserve=settings.agentaus_upstream_foreground_reserve)
     return _limit
 
 
@@ -332,7 +370,7 @@ class LimitedTransport(httpx.AsyncBaseTransport):
         queued_at = time.monotonic()
         if wait_state is not None:
             wait_state["queued_at"] = queued_at
-        await gate.acquire()
+        stamp = await gate.acquire(background=BACKGROUND.get())
         sent_at = time.monotonic()
         width = gate.limit
         if wait_state is not None:
@@ -352,7 +390,7 @@ class LimitedTransport(httpx.AsyncBaseTransport):
                 outcome = "other"
             if outcome != "cancelled":
                 health().record(outcome, status, time.monotonic() - sent_at, width, kind)
-            await gate.release(outcome not in ("fail",), kind)
+            await gate.release(outcome not in ("fail",), kind, sent_at=stamp)
 
         try:
             response = await self._inner.handle_async_request(request)

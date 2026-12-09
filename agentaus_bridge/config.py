@@ -372,6 +372,11 @@ class Settings:
     agentaus_upstream_floor: int = field(
         default_factory=lambda: _int("AGENTAUS_UPSTREAM_FLOOR", 2)
     )
+    # Slots the bridge's own background calls (distillation, quality passes) leave to the
+    # turns clients wait on, whatever the adaptive limit has narrowed to. See throttle.py.
+    agentaus_upstream_foreground_reserve: int = field(
+        default_factory=lambda: _int("AGENTAUS_UPSTREAM_FOREGROUND_RESERVE", 2)
+    )
     max_concurrency_is_explicit: bool = field(
         default_factory=lambda: bool(
             os.environ.get("AGENTAUS_MAX_CONCURRENCY", "").strip()

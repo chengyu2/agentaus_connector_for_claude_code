@@ -89,6 +89,123 @@ class TheLimit(unittest.TestCase):
         self.assertEqual(peak, 2)
 
 
+class OneCutPerOverload(unittest.TestCase):
+    """Measured 8 Dec 2026, 13:33:58: eight helper streams went idle in the same second and
+    took the limit 10 -> 5 -> 2 for every client. One event should cut it once."""
+
+    def test_calls_in_flight_together_cut_the_limit_once(self):
+        clock = Clock()
+        gate = throttle.AdaptiveLimit(10, 20, clock, floor=2)
+
+        async def go():
+            stamps = [await gate.acquire() for _ in range(8)]
+            clock.now = 120
+            for stamp in stamps:
+                await gate.release(False, sent_at=stamp)
+            self.assertEqual(gate.limit, 5)
+            self.assertEqual(gate.busy, 0)
+        run(go())
+
+    def test_a_call_sent_after_the_cut_cuts_again(self):
+        clock = Clock()
+        gate = throttle.AdaptiveLimit(10, 20, clock, floor=2)
+
+        async def go():
+            first = await gate.acquire()
+            clock.now = 1
+            await gate.release(False, sent_at=first)
+            self.assertEqual(gate.limit, 5)
+            clock.now = 2
+            later = await gate.acquire()
+            clock.now = 3
+            await gate.release(False, sent_at=later)
+            self.assertEqual(gate.limit, 2)
+        run(go())
+
+    def test_a_recovery_step_does_not_excuse_an_older_call(self):
+        # The cut's time, not the last change's: a +1 step in between must not hide a
+        # failure of a call sent after the cut.
+        clock = Clock()
+        gate = throttle.AdaptiveLimit(4, 0, clock, floor=1)
+
+        async def go():
+            s = await gate.acquire()
+            clock.now = 1
+            await gate.release(False, sent_at=s)        # 4 -> 2, cut at t=1
+            clock.now = 2
+            slow = await gate.acquire()                 # sent after the cut
+            for t in (3, 4):
+                clock.now = t
+                ok = await gate.acquire()
+                await gate.release(True, sent_at=ok)
+            self.assertEqual(gate.limit, 3, "it did not recover a step")
+            clock.now = 5
+            await gate.release(False, sent_at=slow)
+            self.assertEqual(gate.limit, 1)
+        run(go())
+
+    def test_without_a_send_time_every_failure_still_counts(self):
+        gate = throttle.AdaptiveLimit(10, 20, Clock(), floor=2)
+
+        async def go():
+            await gate.acquire()
+            await gate.acquire()
+            await gate.release(False)
+            await gate.release(False)
+        run(go())
+        self.assertEqual(gate.limit, 2)
+
+
+class TheForegroundReserve(unittest.TestCase):
+    def test_background_calls_leave_the_reserve_to_foreground_turns(self):
+        gate = throttle.AdaptiveLimit(3, 0, Clock(), floor=1, reserve=2)
+
+        async def go():
+            await gate.acquire(background=True)
+            waiting = asyncio.ensure_future(gate.acquire(background=True))
+            await asyncio.sleep(0.01)
+            self.assertFalse(waiting.done(), "a second background call took a reserved slot")
+            await asyncio.wait_for(gate.acquire(), 0.5)
+            await asyncio.wait_for(gate.acquire(), 0.5)
+            self.assertEqual(gate.busy, 3)
+            for _ in range(3):
+                await gate.release(True)
+            await asyncio.wait_for(waiting, 0.5)
+        run(go())
+
+    def test_a_narrow_limit_still_lets_one_background_call_through(self):
+        gate = throttle.AdaptiveLimit(2, 0, Clock(), floor=1, reserve=2)
+
+        async def go():
+            await asyncio.wait_for(gate.acquire(background=True), 0.5)
+        run(go())
+
+    def test_a_background_hold_marks_its_upstream_calls(self):
+        from agentaus_bridge import gate as gate_module
+        seen = []
+
+        async def go():
+            gate_module.reset()
+            async with gate_module.hold("distillation", "background"):
+                seen.append(throttle.BACKGROUND.get())
+            seen.append(throttle.BACKGROUND.get())
+            async with gate_module.hold("search", "urgent"):
+                seen.append(throttle.BACKGROUND.get())
+        run(go())
+        gate_module.reset()
+        self.assertEqual(seen, [True, False, False])
+
+    def test_the_live_limit_has_a_reserve_of_two(self):
+        from agentaus_bridge.config import Settings
+        self.assertEqual(Settings().agentaus_upstream_foreground_reserve, 2)
+        throttle.reset()
+        try:
+            self.assertEqual(throttle.limit().reserve,
+                             throttle.settings.agentaus_upstream_foreground_reserve)
+        finally:
+            throttle.reset()
+
+
 class TheTransport(unittest.TestCase):
     def setUp(self):
         self.gate = throttle.AdaptiveLimit(5, 0, Clock(), floor=1)
