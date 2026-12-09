@@ -10,6 +10,10 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_API_KEY` | *(required)* | Your Agentaus key |
 | `AGENTAUS_BASE_URL` | `https://agentaus.com.au` | Agentaus host |
 | `AGENTAUS_PATH` | `/api/v1/chat/completions` | Endpoint path |
+| `AGENTAUS_FALLBACK_BASE_URL` | *(off)* | A second Agentaus server (for example rnd-02) to fail over to; needs `AGENTAUS_FALLBACK_API_KEY` too |
+| `AGENTAUS_FALLBACK_API_KEY` | *(off)* | The fallback server's key |
+| `AGENTAUS_FALLBACK_PATH` | `AGENTAUS_PATH` | The fallback server's endpoint path |
+| `AGENTAUS_FALLBACK_CONCURRENCY` | `4` | The fallback server's own adaptive-limit ceiling. A session moves to the fallback while the primary is down, or starts there while every primary slot is busy, and stays on its server otherwise |
 | `AGENTAUS_SYSTEM_PROMPT_OVERWRITE` | `true` | Replace the Agentaus persona with Claude Code's prompt |
 | `AGENTAUS_UPSTREAM_STREAM` | `true` | Request SSE from Agentaus rather than polling for a whole reply |
 | `AGENTAUS_MODEL_MARKERS` | `agentaus` | Comma-separated substrings that route to Agentaus |

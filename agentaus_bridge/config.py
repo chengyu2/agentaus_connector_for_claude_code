@@ -388,6 +388,21 @@ class Settings:
     agentaus_upstream_foreground_reserve: int = field(
         default_factory=lambda: _int("AGENTAUS_UPSTREAM_FOREGROUND_RESERVE", 2)
     )
+    # A second Agentaus server (for example rnd-02) to fail over to, with its own key and its
+    # own adaptive limit - see upstreams.py. Off unless both the URL and the key are set.
+    agentaus_fallback_base_url: str = field(
+        default_factory=lambda: os.environ.get("AGENTAUS_FALLBACK_BASE_URL", "").strip().rstrip("/")
+    )
+    agentaus_fallback_path: str = field(
+        default_factory=lambda: os.environ.get("AGENTAUS_FALLBACK_PATH", "").strip()
+    )
+    agentaus_fallback_api_key: str = field(
+        default_factory=lambda: os.environ.get("AGENTAUS_FALLBACK_API_KEY", "").strip()
+    )
+    # The fallback server's own ceiling: a smaller server gets fewer calls at once.
+    agentaus_fallback_concurrency: int = field(
+        default_factory=lambda: _int("AGENTAUS_FALLBACK_CONCURRENCY", 4)
+    )
     max_concurrency_is_explicit: bool = field(
         default_factory=lambda: bool(
             os.environ.get("AGENTAUS_MAX_CONCURRENCY", "").strip()
@@ -977,6 +992,13 @@ class Settings:
     @property
     def agentaus_url(self) -> str:
         return f"{self.agentaus_base_url}{self.agentaus_path}"
+
+    @property
+    def agentaus_fallback_url(self) -> str:
+        """The fallback server's completions URL, or "" when failover is off (no URL or no key)."""
+        if not (self.agentaus_fallback_base_url and self.agentaus_fallback_api_key):
+            return ""
+        return f"{self.agentaus_fallback_base_url}{self.agentaus_fallback_path or self.agentaus_path}"
 
     def compact_fraction(self, limit: int) -> float:
         """The fraction of `limit` at which to compact.

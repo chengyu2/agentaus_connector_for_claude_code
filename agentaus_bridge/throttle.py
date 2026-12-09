@@ -87,6 +87,7 @@ class AdaptiveLimit:
         self.ramp_seconds = max(0.0, ramp_seconds)
         self.reserve = max(0, reserve)
         self._clock = clock
+        self.name = PRIMARY   # which Agentaus server this limit is for (see limit())
         self._changed = clock()
         # When the limit was last cut - not when it last changed: a recovery step must not
         # excuse the failures of calls sent before it.
@@ -147,7 +148,7 @@ class AdaptiveLimit:
             narrowed = max(self.floor, self.limit // 2)
             if narrowed != self.limit:
                 log.warning("upstream overloaded: %d concurrent call(s) -> %d (%s)",
-                            self.limit, narrowed, health().by_width_line())
+                            self.limit, narrowed, health(self.name).by_width_line())
                 self._narrowed_at = now
             self.limit, self._streak, self._changed = narrowed, 0, now
             return
@@ -157,27 +158,32 @@ class AdaptiveLimit:
             self.limit += 1
             self._streak, self._changed = 0, now
             log.info("upstream recovering: %d concurrent call(s) (%s)", self.limit,
-                     health().by_width_line())
+                     health(self.name).by_width_line())
 
 
-_limit: AdaptiveLimit | None = None
+# One limit per Agentaus server ("primary", and "fallback" when upstreams.py fails over): a
+# slow server must not narrow the other's width.
+PRIMARY, FALLBACK = "primary", "fallback"
+_limits: dict[str, AdaptiveLimit] = {}
 
 
-def limit() -> AdaptiveLimit:
-    global _limit
-    if _limit is None:
-        _limit = AdaptiveLimit(settings.agentaus_upstream_concurrency,
-                               settings.agentaus_upstream_ramp_seconds,
-                               floor=settings.agentaus_upstream_floor,
-                               reserve=settings.agentaus_upstream_foreground_reserve)
-    return _limit
+def limit(name: str = PRIMARY) -> AdaptiveLimit:
+    gate = _limits.get(name)
+    if gate is None:
+        ceiling = (settings.agentaus_fallback_concurrency if name == FALLBACK
+                   else settings.agentaus_upstream_concurrency)
+        gate = _limits[name] = AdaptiveLimit(
+            ceiling, settings.agentaus_upstream_ramp_seconds,
+            floor=settings.agentaus_upstream_floor,
+            reserve=min(settings.agentaus_upstream_foreground_reserve, max(0, ceiling - 1)))
+        gate.name = name
+    return gate
 
 
 def reset() -> None:
-    """Forget the limit and the health record. For tests, which would otherwise share them."""
-    global _limit, _health
-    _limit = None
-    _health = None
+    """Forget the limits and the health records. For tests, which would otherwise share them."""
+    _limits.clear()
+    _healths.clear()
 
 
 # --- Upstream health ----------------------------------------------------------------------
@@ -289,14 +295,14 @@ class Health:
         }
 
 
-_health: Health | None = None
+_healths: dict[str, Health] = {}
 
 
-def health() -> Health:
-    global _health
-    if _health is None:
-        _health = Health()
-    return _health
+def health(name: str = PRIMARY) -> Health:
+    h = _healths.get(name)
+    if h is None:
+        h = _healths[name] = Health()
+    return h
 
 
 def down_total() -> float:
@@ -358,13 +364,22 @@ class LimitedTransport(httpx.AsyncBaseTransport):
     """An httpx transport that takes a slot from the adaptive limit for each request, and
     records each outcome in the upstream's health."""
 
-    def __init__(self, inner: httpx.AsyncBaseTransport, adaptive=limit, idle: float | None = None) -> None:
+    def __init__(self, inner: httpx.AsyncBaseTransport, adaptive=None, idle: float | None = None) -> None:
         self._inner = inner
+        # None: one limit and health per Agentaus server, with failover (upstreams.route).
+        # A callable: that one limit for every request (tests).
         self._adaptive = adaptive
         self._idle = idle
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        gate = self._adaptive()
+        name = PRIMARY
+        if self._adaptive is None:
+            from . import upstreams
+            name, request = upstreams.route(request)
+            gate = limit(name)
+        else:
+            gate = self._adaptive()
+        record = health(name).record
         kind = REQUEST_KIND.get()
         wait_state = WAIT_STATE.get()
         queued_at = time.monotonic()
@@ -389,7 +404,7 @@ class LimitedTransport(httpx.AsyncBaseTransport):
             elif outcome == "ok" and status is not None and status >= 400:
                 outcome = "other"
             if outcome != "cancelled":
-                health().record(outcome, status, time.monotonic() - sent_at, width, kind)
+                record(outcome, status, time.monotonic() - sent_at, width, kind)
             await gate.release(outcome not in ("fail",), kind, sent_at=stamp)
 
         try:

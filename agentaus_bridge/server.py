@@ -27,6 +27,7 @@ from . import graph
 from . import in_flight
 from . import sessions
 from . import throttle
+from . import upstreams
 from .agentaus_turn import _handle_agentaus
 from .bridge_responses import _error_response
 from .config import settings
@@ -134,6 +135,7 @@ async def healthz() -> JSONResponse:
             "in_flight": in_flight.COUNT,
             "agentaus_url": settings.agentaus_url,
             "agentaus_key_configured": bool(settings.agentaus_api_key),
+            "agentaus_fallback_url": settings.agentaus_fallback_url or None,
             "passthrough": settings.passthrough_enabled,
             "anthropic_upstream": settings.anthropic_base_url,
             "model_markers": settings.agentaus_model_markers,
@@ -182,6 +184,7 @@ async def healthz_upstream() -> JSONResponse:
         _SOURCE_HASH = _source_hash()
     gate = throttle.limit()
     return JSONResponse({**throttle.health().snapshot(gate.limit, gate.ceiling, gate.busy),
+                         "fallback": upstreams.snapshot(),
                          "flights": flight.running(), "source_hash": _SOURCE_HASH})
 
 
@@ -384,6 +387,8 @@ async def messages(request: Request) -> Response:
     to_agentaus, why = _route(request, body, model, main_loop=True)
 
     _request_id.set(_new_request_id())
+    # Which Agentaus server this session's calls go to is sticky per session (upstreams.py).
+    upstreams.SESSION.set(sessions.session_of(request.headers) or "")
     messages_in = len(body.get("messages") or [])
     rlog(
         logging.INFO,
