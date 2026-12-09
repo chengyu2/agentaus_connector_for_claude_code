@@ -319,6 +319,16 @@ async def _handle_agentaus(
             else:
                 rlog(logging.DEBUG, "distillation skipped: ~%d est tokens, under %d",
                      raw + reserved, floor)
+                # No cliff at the floor: below it, condense in the background, a few new
+                # results per turn, so crossing it does not dump the whole history's
+                # backlog on one turn.
+                warm_share = settings.agentaus_distill_warm_share
+                if warm_share > 0 and raw + reserved >= int(floor * warm_share):
+                    started = _get_distiller(request).warm(current)
+                    if started:
+                        rlog(logging.INFO, "distillation: warming %d result(s) in the "
+                             "background (~%d est tokens, floor %d)",
+                             started, raw + reserved, floor)
 
         # The ledger is built here, from the message list as it stands *before*
         # compaction. That is the whole point: the calls that fall out of the window are

@@ -51,6 +51,7 @@ def _get_distiller(request: Request) -> ResultDistiller:
             threshold_tokens=settings.agentaus_distill_threshold_tokens,
             chunk_tokens=settings.agentaus_distill_chunk_tokens,
             retry_after_seconds=settings.agentaus_distill_retry_after_seconds,
+            turn_budget_seconds=settings.agentaus_distill_turn_budget_seconds or None,
         )
         request.app.state.distiller = existing
     return existing

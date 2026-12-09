@@ -508,6 +508,20 @@ class Settings:
     agentaus_distill_retry_after_seconds: float = field(
         default_factory=lambda: _float("AGENTAUS_DISTILL_RETRY_AFTER", 900.0)
     )
+    # How long one turn waits for condensations still running. What is not ready by then
+    # is sent raw this turn (compaction and clipping still make it fit) and keeps being
+    # condensed for the next turn, even if this one is cancelled. Measured 7-8 Dec 2026:
+    # a session that crossed the floor with ~370 chunk calls to make was cut at 900 s on
+    # every turn, threw the work away, and was re-sent 14 times. 0 waits for all of it.
+    agentaus_distill_turn_budget_seconds: float = field(
+        default_factory=lambda: _float("AGENTAUS_DISTILL_TURN_BUDGET", 45.0)
+    )
+    # Start condensing in the background - without waiting - once a request is this share
+    # of the way to the distillation floor, so the cache fills a few results per turn and
+    # the turn that crosses the floor finds them ready. 0 turns warming off.
+    agentaus_distill_warm_share: float = field(
+        default_factory=lambda: _float("AGENTAUS_DISTILL_WARM_SHARE", 0.5)
+    )
 
     # --- Truncated tool output -------------------------------------------------------
     # When a tool produces more than the client will carry, Claude Code saves the whole

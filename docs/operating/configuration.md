@@ -53,6 +53,8 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `BRIDGE_LOG_BODY_CHARS` | `20000` | How much of a body `BRIDGE_LOG_BODIES` logs |
 | `AGENTAUS_DISTILL_RESULTS` | `false` | Condense oversized tool results before sending them. **Off by default** — see [Distillation](behaviours.md#distillation) |
 | `AGENTAUS_DISTILL_THRESHOLD_TOKENS` | `12000` | Results smaller than this are never touched |
+| `AGENTAUS_DISTILL_TURN_BUDGET` | `45` | Seconds a turn waits for condensations; the rest are sent raw and keep condensing for the next turn (0 waits for all) |
+| `AGENTAUS_DISTILL_WARM_SHARE` | `0.5` | Start condensing in the background at this share of the distillation floor (0 is off) |
 | `AGENTAUS_TOOL_LEDGER` | `true` | Append a derived list of tools already run to the system prompt. Costs no Agentaus calls |
 | `AGENTAUS_STABLE_PREFIX` | `true` | Send the notes that change on every call (ledger, task list, finish nudges, a mid-turn plan) after the newest message instead of in the system prompt, so consecutive calls share their prefix and Agentaus' prompt cache covers it. Ultracode turns keep the old placement |
 | `AGENTAUS_GROUNDING_CHECK` | `true` | Check a tool-derived answer against the tools actually run, and strip claims nothing supports |

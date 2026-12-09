@@ -8,6 +8,7 @@ one property that matters more than the rest, and each is tested for it first.
 from __future__ import annotations
 
 import asyncio
+import time
 import os
 import sys
 import unittest
@@ -358,6 +359,164 @@ class TestDistillation(unittest.TestCase):
         text = out["messages"][1]["content"][0]["content"]
         self.assertIn("`retry_budget_ms`", text)
         self.assertIn("EU-WEST-2", text)
+
+
+class TestDistillationNeverLivelocks(unittest.TestCase):
+    """Measured 7-8 Dec 2026: a session crossed the distillation floor with ~370 chunk calls
+    to make. Every turn was cut at 900 s and threw all of its finished work away, so the same
+    body was re-sent 14 times over 20 hours and never served."""
+
+    BIG = TestDistillation.BIG
+    ANSWER = "`handler` at line 1.\n[elided: 899 identical defs]"
+
+    def body(self, n: int) -> dict:
+        messages = []
+        for i in range(n):
+            messages += [call(f"t{i}", "Read", file_path=f"f{i}.py"),
+                         result(f"t{i}", self.BIG + f"# {i}\n")]
+        return {"messages": messages}
+
+    def gated(self):
+        """A summariser that answers only once `release` is set, one call per release."""
+        state = {"calls": 0, "release": None}
+
+        async def summarise(prompt: str) -> str:
+            state["calls"] += 1
+            await state["release"].wait()
+            return self.ANSWER
+        return summarise, state
+
+    def test_a_cancelled_turn_keeps_the_work_that_finished(self):
+        delays = iter([0.0, 0.0, 10.0, 10.0])
+
+        async def summarise(prompt: str) -> str:
+            await asyncio.sleep(next(delays))
+            return self.ANSWER
+
+        d = ResultDistiller(summarise, threshold_tokens=500, chunk_tokens=100_000)
+        body = self.body(4)
+
+        async def go():
+            turn = asyncio.ensure_future(d.distill(body))
+            await asyncio.sleep(0.05)
+            turn.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await turn
+            return d.calls, len(d._cache)
+
+        loop = asyncio.new_event_loop()
+        try:
+            calls, cached = loop.run_until_complete(go())
+            self.assertEqual(cached, 2, "the two finished condensations were thrown away")
+            self.assertEqual(len(d._inflight), 2, "the unfinished ones were cancelled with the turn")
+        finally:
+            pending = list(d._inflight.values())
+            for task in pending:
+                task.cancel()
+            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.close()
+
+    def test_a_turn_waits_no_longer_than_its_budget(self):
+        summarise, state = self.gated()
+        d = ResultDistiller(summarise, threshold_tokens=500, chunk_tokens=100_000,
+                            turn_budget_seconds=0.1)
+        body = self.body(40)
+
+        async def go():
+            state["release"] = asyncio.Event()
+            started = time.monotonic()
+            out = await d.distill(body)
+            took = time.monotonic() - started
+            # Raw this turn: nothing was ready.
+            self.assertIs(out, body)
+            self.assertLess(took, 1.0)
+            # The work carries on after the turn and lands in the cache...
+            state["release"].set()
+            await asyncio.gather(*list(d._inflight.values()))
+            calls = state["calls"]
+            # ...so the next turn is served from it without a single new call.
+            again = await d.distill(body)
+            self.assertEqual(state["calls"], calls)
+            self.assertIn("Condensed by the bridge", again["messages"][1]["content"][0]["content"])
+            self.assertEqual(d.hits, 40)
+
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(go())
+        finally:
+            loop.close()
+
+    def test_a_resent_body_joins_the_work_already_running(self):
+        summarise, state = self.gated()
+        d = ResultDistiller(summarise, threshold_tokens=500, chunk_tokens=100_000,
+                            turn_budget_seconds=0.05)
+        body = self.body(3)
+
+        async def go():
+            state["release"] = asyncio.Event()
+            await d.distill(body)
+            await d.distill(body)
+            self.assertEqual(state["calls"], 3, "the re-sent body queued a second copy")
+            state["release"].set()
+            await asyncio.gather(*list(d._inflight.values()))
+
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(go())
+        finally:
+            loop.close()
+
+    def test_warming_fills_the_cache_without_waiting(self):
+        summarise, state = self.gated()
+        d = ResultDistiller(summarise, threshold_tokens=500, chunk_tokens=100_000)
+        body = self.body(2)
+
+        async def go():
+            state["release"] = asyncio.Event()
+            self.assertEqual(d.warm(body), 2)
+            self.assertEqual(d.warm(body), 2, "warming twice must join, not duplicate")
+            await asyncio.sleep(0.05)
+            self.assertEqual(state["calls"], 2)
+            state["release"].set()
+            await asyncio.gather(*list(d._inflight.values()))
+            out = await d.distill(body)
+            self.assertEqual(state["calls"], 2)
+            self.assertEqual(d.hits, 2)
+            self.assertIn("Condensed by the bridge", out["messages"][1]["content"][0]["content"])
+
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(go())
+        finally:
+            loop.close()
+
+    def test_the_live_defaults_bound_a_turn_and_warm_below_the_floor(self):
+        from agentaus_bridge.config import Settings
+        fresh = Settings()
+        self.assertEqual(fresh.agentaus_distill_turn_budget_seconds, 45.0)
+        self.assertEqual(fresh.agentaus_distill_warm_share, 0.5)
+
+    def test_a_chunk_that_finished_is_not_paid_for_again(self):
+        """One chunk of a large result failed; the next attempt re-pays only that chunk."""
+        attempts = {"n": 0}
+
+        async def flaky(prompt: str) -> str:
+            attempts["n"] += 1
+            if "# poison" in prompt and attempts["n"] < 50:
+                raise RuntimeError("HTTP 524")
+            return self.ANSWER
+
+        d = ResultDistiller(flaky, threshold_tokens=500, chunk_tokens=1000,
+                            retry_after_seconds=0)
+        big = self.BIG + "# poison\n"
+        body = {"messages": [call("a", "Read", file_path="big.py"), result("a", big)]}
+        run(d.distill(body))
+        first = attempts["n"]
+        self.assertGreater(first, 2)
+        attempts["n"] = 100  # the upstream recovered
+        run(d.distill(body))
+        # Only the failed chunk and the merge are called again.
+        self.assertLessEqual(attempts["n"] - 100, 2)
 
 
 class TestInvestigate(unittest.TestCase):
