@@ -23,6 +23,7 @@ from . import documents
 from . import finish
 from . import flight
 from . import graph
+from . import poll_compact
 from . import repeat_guard
 from . import helper_calls
 from . import import_guard
@@ -239,6 +240,13 @@ async def _handle_agentaus(
         # A refit prepares its own prepared body again: drop the notes it carries, so the
         # new ones are not added beside them. See tail_notes.py.
         current = tail_notes.strip(current)
+        if settings.agentaus_poll_compact:
+            current, stubbed = poll_compact.compact(current,
+                                                    min_runs=settings.agentaus_poll_compact)
+            if stubbed:
+                rlog(logging.INFO, "poll compact: stubbed %d older short result(s) of a "
+                     "repeated poll", stubbed)
+
         # A `.docx` read by Claude Code's own Read tool arrives as zip noise, because
         # that tool runs on the client and a `.docx` is a zip. Fix it before anything
         # else looks at it - distillation would otherwise spend model calls condensing

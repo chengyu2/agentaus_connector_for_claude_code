@@ -15,6 +15,7 @@ from . import batching
 from . import finish
 from . import gate
 from . import graph
+from . import poll_compact
 from . import repeat_guard
 from . import harmony
 from . import helper_calls
