@@ -36,9 +36,14 @@ from .prompt_style import Template
 from .compact import _chunk, normalise_identifiers
 from .config import settings
 from .gate import hold
+from .request_log import rlog
 from .tokens import count_tokens
 
 log = logging.getLogger("agentaus-bridge")
+
+# A straggler is never cut off sooner than this after the excerpt reads start: early
+# answers are often the cheap NONEs, and 3x a 2-second NONE is no measure of patience.
+_STRAGGLER_FLOOR_SECONDS = 30.0
 
 Caller = Callable[[str], Awaitable[str]]
 
@@ -509,6 +514,18 @@ _deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
 )
 
 
+def _time_left(margin: float = 5.0) -> float | None:
+    """Seconds left before the tool deadline, less `margin`; None when there is none.
+
+    A step that runs after the reads (a merge) is bounded by this, so a slow merge falls
+    back to the raw hits instead of letting the outer timeout discard all of them.
+    """
+    deadline = _deadline.get()
+    if deadline is None:
+        return None
+    return deadline - time.monotonic() - margin
+
+
 def _check_deadline() -> None:
     deadline = _deadline.get()
     if deadline is not None and time.monotonic() > deadline:
@@ -956,9 +973,15 @@ def _collect_chunks(
     # point of aiming is precision, not less evidence. Below a floor the sections are
     # kept and the ordinary chunks added behind them: the aimed passages still come
     # first, so a cap trims the least likely material rather than the most likely.
-    if aimed and len(chunks) < settings.agentaus_search_min_candidates:
-        log.info("outline picked only %d section(s); adding the ordinary chunks behind them",
-                 len(chunks))
+    # The floor is on the PICKS, not on the windows they merge into: several picks in
+    # one file can merge into one or two windows, and that is still an aimed read.
+    # Only picks that landed inside a section count: a pick in an empty or unreadable file,
+    # or a made-up line past the end, is no evidence the read is aimed.
+    landed = {(p, line) for p, line in picks
+              if any(cp == p and cs <= line <= ce for cp, cs, ce, _b in chunks)}
+    if aimed and len(landed) < settings.agentaus_search_min_candidates:
+        rlog(logging.INFO, "outline picked only %d usable section(s); adding the ordinary "
+             "chunks behind them", len(landed))
         seen = {(p, s_) for p, s_, _e, _b in chunks}
         for candidate in candidates:
             for piece in chunk_file(candidate, budget):
@@ -1077,7 +1100,7 @@ async def run_search(
     dropped = max(0, len(chunks) - cap)
     chunks = chunks[:cap]
 
-    log.info(
+    rlog(logging.INFO,
         "search %r: %d file(s) -> %d candidate(s)%s -> %d of %d chunk(s)%s",
         query[:60], len(files), len(candidates),
         ("".join([
@@ -1102,6 +1125,8 @@ async def run_search(
         size = count_tokens(prompt)
         try:
             async with hold("search chunk", "urgent"):
+                if depth == 0:
+                    began.append(time.monotonic())
                 answer = await call(prompt)
         except Exception as exc:
             if is_capacity_failure(exc) and depth < 2 and len(body.splitlines()) > 4:
@@ -1128,8 +1153,58 @@ async def run_search(
             return ""
         return f"--- {chunk_path}:{start}-{end} ---\n{answer}"
 
-    results = await asyncio.gather(*[look(piece) for piece in chunks])
+    # Read the excerpts under a soft deadline: keep every result that arrives, and stop
+    # waiting once the tool deadline is near, once the configured budget is spent, or
+    # once a straggler is clearly holding the search up. A timeout then loses only the
+    # excerpts still in flight instead of every hit the search already collected.
+    started = time.monotonic()
+    began: list[float] = []
+    tasks = [asyncio.ensure_future(look(piece)) for piece in chunks]
+    deadline = None
+    if settings.agentaus_search_soft_deadline_seconds > 0:
+        deadline = started + settings.agentaus_search_soft_deadline_seconds
+    tool_deadline = _deadline.get()
+    if tool_deadline is not None:
+        # Leave room for the merge, but never more than a quarter of what is left: a
+        # fixed margin larger than the time left would cancel every read unstarted.
+        margin = min(20.0, max(0.0, tool_deadline - started) / 4)
+        deadline = min(deadline or tool_deadline, tool_deadline - margin)
+    straggler = settings.agentaus_search_straggler_factor
+    first_took: float | None = None
+    pending = set(tasks)
+    try:
+        while pending:
+            now = time.monotonic()
+            stop = deadline
+            # The straggler rule only judges excerpts that are actually running. Until
+            # every excerpt has had a gate slot, the slow ones are queued, not slow.
+            if (straggler > 0 and first_took is not None and len(began) >= len(tasks)
+                    and (len(tasks) - len(pending)) * 2 >= len(tasks)):
+                patience = max(began) + max(_STRAGGLER_FLOOR_SECONDS, straggler * first_took)
+                stop = patience if stop is None else min(stop, patience)
+            if stop is not None and now >= stop:
+                break
+            # Bounded wait, so a straggler that never answers cannot hold the loop. The
+            # straggler rule can only switch on after a completion, which ends this wait.
+            finished, pending = await asyncio.wait(
+                pending, timeout=None if stop is None else stop - now,
+                return_when=asyncio.FIRST_COMPLETED)
+            if finished and first_took is None:
+                first_took = time.monotonic() - started
+    finally:
+        # Also on cancellation from outside: asyncio.wait does not cancel what it waits
+        # on, and an orphaned read would keep an urgent gate slot and an Agentaus call.
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+    # Results in the order of `chunks`, not the order they arrived.
+    unread = [piece for piece, task in zip(chunks, tasks) if task in pending]
+    results = [task.result() for task in tasks if task not in pending]
     hits = [r for r in results if r.strip()]
+    if unread:
+        rlog(logging.INFO, "search %r partial %d/%d after %.0fs",
+             query[:60], len(chunks) - len(unread), len(chunks), time.monotonic() - started)
 
     header = _truncation_note(len(files)) if truncated else ""
     if dropped:
@@ -1139,20 +1214,31 @@ async def run_search(
             f"were over the {cap}-excerpt limit. Narrow `path` or set a `glob` to cover "
             f"everything.]\n\n"
         )
-
+    if unread:
+        # Said out loud too: a partial read that looks complete is a silent cap.
+        shown = [f"{p}:{a}-{b}" for p, a, b, _body in unread[:12]]
+        header += (
+            f"[Read {len(chunks) - len(unread)} of {len(chunks)} excerpts; stopped waiting "
+            f"for the rest (time limit or slow excerpts). Not read: {', '.join(shown)}"
+            + (f" and {len(unread) - 12} more" if len(unread) > 12 else "")
+            + ". Open them with agentaus_zoom if they matter.]\n\n"
+        )
     if not hits:
         return header + (
             f"No excerpt under {path} answered: {query}\n"
-            f"Searched {len(chunks)} excerpt(s) across {len(candidates)} file(s)."
+            f"Searched {len(chunks) - len(unread)} of {len(chunks)} excerpt(s) across "
+            f"{len(candidates)} file(s)."
         )
-
     joined = "\n\n".join(hits)
     if count_tokens(joined) > settings.agentaus_search_chunk_tokens:
         try:
-            async with hold("search merge", "urgent"):
-                merged = await call(
-                    MERGE_HITS_INSTRUCTION.format(query=query, body=joined)
-                )
+            async def merge() -> str:
+                async with hold("search merge", "urgent"):
+                    return await call(MERGE_HITS_INSTRUCTION.format(query=query, body=joined))
+            left = _time_left()
+            if left is not None and left <= 0:
+                raise TimeoutError("no time left before the tool deadline")
+            merged = await asyncio.wait_for(merge(), timeout=left)
             if merged and merged.strip():
                 joined = normalise_identifiers(merged.strip())
         except Exception as exc:
@@ -1294,11 +1380,16 @@ async def run_investigate(
         return ("[Only one of the three angles found anything, so nothing here is "
                 "corroborated.]\n\n" + usable[0])
 
-    try:
+    async def corroborate() -> str:
         async with hold("investigate merge", "urgent"):
-            merged = await call(CORROBORATE_INSTRUCTION.format(
+            return await call(CORROBORATE_INSTRUCTION.format(
                 question=question, body="\n\n".join(usable)
             ))
+    try:
+        left = _time_left()
+        if left is not None and left <= 0:
+            raise TimeoutError("no time left before the tool deadline")
+        merged = await asyncio.wait_for(corroborate(), timeout=left)
     except Exception as exc:
         log.warning("investigate merge failed (%s); returning the raw reports", exc)
         return "\n\n".join(usable)
