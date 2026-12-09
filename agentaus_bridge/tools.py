@@ -1021,6 +1021,168 @@ def _collect_chunks(
     return chunks, aimed, total
 
 
+# A token ending in one of these names a file, not an identifier. It is not searched for;
+# blocks from that file are shown first.
+_FILE_NAME_RE = re.compile(
+    r"^[\w./-]+\.(?:py|pyi|rs|ts|tsx|js|jsx|mjs|go|java|kt|rb|ex|exs|c|h|cc|cpp|hpp|cs|swift|"
+    r"sh|md|json|toml|ya?ml|sql|html|css)$")
+
+_LITERAL_TOKEN_RE = re.compile(
+    r"`([^`]+)`"
+    r"|\b([A-Za-z_]\w*(?:(?:\.|::)[A-Za-z_]\w*)+)\b"
+    r"|\b(?:def|class|fn|struct|enum|trait|interface|type)\s+([A-Za-z_]\w*)"
+    r"|\b([A-Za-z_]\w*)\b"
+)
+
+# The fast path's own output ceiling. A search result stays in the conversation, and the
+# model path returns a few quoted lines; a regex answer may be longer, not unbounded.
+_LITERAL_MAX_TOKENS = 6000
+_LITERAL_CONTEXT = 15
+_LITERAL_MAX_LINE = 400
+
+
+def _literal_identifiers(query: str) -> list[str]:
+    """Identifier-like tokens in `query`, in order, without duplicates.
+
+    Backticked names, snake_case, CamelCase with a lower-to-upper hump, dotted or `::`
+    paths (searched by their last part, where the definition lives), and the name after
+    `def`, `class`, `fn` and the like. Plain English words never count: not all-caps
+    acronyms (CI, URL), not prose abbreviations (e.g.). Brand words that look like
+    CamelCase (GitHub) are filtered later, by requiring a definition in the tree.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    for match in _LITERAL_TOKEN_RE.finditer(query):
+        quoted, dotted, declared, word = match.groups()
+        if quoted is not None:
+            token = quoted.strip()
+            if token.endswith("()"):
+                token = token[:-2]
+            if not token or " " in token:
+                continue          # backticked prose is not a name
+        elif dotted is not None:
+            parts = re.split(r"\.|::", dotted)
+            if any(len(part) < 2 for part in parts):
+                continue          # "e.g", "i.e"
+            if _FILE_NAME_RE.match(dotted):
+                continue
+            token = parts[-1]
+        elif declared is not None:
+            token = declared
+        else:
+            if "_" in word.strip("_") and len(word) >= 4:
+                token = word
+            elif re.search(r"[a-z][A-Z]", word) and not word.isupper():
+                token = word
+            else:
+                continue
+        if _FILE_NAME_RE.match(token):
+            continue
+        if token not in seen:
+            seen.add(token)
+            out.append(token)
+    return out
+
+
+def _named_files(query: str, files: list[str]) -> list[str]:
+    """The files among `files` whose name the query mentions (`agentaus_stream.py`)."""
+    names = {os.path.basename(t) for t in re.findall(r"[\w./-]+", query) if _FILE_NAME_RE.match(t)}
+    return [f for f in files if os.path.basename(f) in names] if names else []
+
+
+def _definition_re(name: str) -> re.Pattern:
+    """A line that defines `name`: a declaration keyword before it, or an assignment."""
+    n = re.escape(name)
+    return re.compile(
+        rf"\b(?:def|class|fn|struct|enum|trait|interface|type|function|const|let|var|"
+        rf"impl|module|defmodule|defp?)\s+(?:[\w.]+\.)?{n}(?![\w])"
+        rf"|^\s*(?:pub(?:\([\w ]+\))?\s+)?(?:self\.)?{n}\s*(?::[^=]|=(?!=))")
+
+
+def _literal_hits(
+    files: list[str], identifiers: list[str], cap_tokens: int, first: list[str] | None = None
+) -> str | None:
+    """Exact matches for `identifiers`, or None when a regex cannot answer the search.
+
+    None means fall back to the normal model search, which happens when:
+    - an identifier has no match, or no definition anywhere in the tree (a brand word, a
+      name from a dependency, or a typo: the model search does better with all of them);
+    - an identifier is too common (more than 8 files or 40 places);
+    - the tree holds office documents (they need the model path's conversion);
+    - the answer does not fit `cap_tokens`.
+    """
+    if any(documents.is_office_document(path) for path in files):
+        return None
+    bodies: dict[str, list[str]] = {}
+    for path in files:
+        if looks_binary(path):
+            continue
+        body = read_text(path)
+        if body:
+            bodies[path] = body.splitlines()
+
+    matches: dict[str, list[tuple[str, int]]] = {}
+    defined: set[tuple[str, int]] = set()
+    for identifier in identifiers:
+        # Lookarounds, not \b: `--dry-run` and `.env` start with non-word characters.
+        pattern = re.compile(r"(?<![\w])" + re.escape(identifier) + r"(?![\w])")
+        definition = _definition_re(identifier)
+        found: list[tuple[str, int]] = []
+        has_definition = False
+        for path, lines in bodies.items():
+            for lineno, line in enumerate(lines, 1):
+                if pattern.search(line):
+                    found.append((path, lineno))
+                    if definition.search(line):
+                        has_definition = True
+                        defined.add((path, lineno))
+        if not found or not has_definition:
+            return None
+        if len({p for p, _ in found}) > 8 or len(found) > 40:
+            return None
+        matches[identifier] = found
+
+    blocks: list[tuple[str, int, int, bool]] = []
+    for path, lines in bodies.items():
+        hit_lines = sorted({lineno for found in matches.values() for p, lineno in found if p == path})
+        if not hit_lines:
+            continue
+        merged: list[list[int]] = []
+        for lineno in hit_lines:
+            lo = max(1, lineno - _LITERAL_CONTEXT)
+            hi = min(len(lines), lineno + _LITERAL_CONTEXT)
+            if merged and lo <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], hi)
+            else:
+                merged.append([lo, hi])
+        for lo, hi in merged:
+            is_def = any((path, i) in defined for i in range(lo, hi + 1))
+            blocks.append((path, lo, hi, is_def))
+
+    # Definitions first, then files the query named, then the rest; stable within each.
+    named = set(first or [])
+    blocks.sort(key=lambda block: (not block[3], block[0] not in named))
+
+    def shown(line: str) -> str:
+        return line if len(line) <= _LITERAL_MAX_LINE else line[:_LITERAL_MAX_LINE] + " ..."
+
+    parts = []
+    for path, lo, hi, _is_def in blocks:
+        lines = bodies[path]
+        numbered = "\n".join(f"{i:6d}  {shown(lines[i - 1])}" for i in range(lo, hi + 1))
+        parts.append(f"--- {path}:{lo}-{hi} ---\n{numbered}")
+
+    header = (
+        f"[Exact matches for: {', '.join(identifiers)} - every match in the tree, found by "
+        f"text match without a model read; definitions first. For how something works "
+        f"rather than where it is, read the definition with agentaus_zoom.]"
+    )
+    text = header + "\n\n" + "\n\n".join(parts)
+    if count_tokens(text) > min(cap_tokens, _LITERAL_MAX_TOKENS):
+        return None
+    return text
+
+
 async def run_search(
     query: str, path: str, glob: str | None, call: Caller, default_path: str | None = None
 ) -> str:
@@ -1055,6 +1217,20 @@ async def run_search(
                                                default_path)
     if not files:
         return f"No readable files under {path}" + (f" matching {glob}" if glob else "") + "."
+
+    if settings.agentaus_search_literal_fast:
+        identifiers = _literal_identifiers(query)
+        # A truncated walk cannot say "every match": leave it to the model path, which
+        # reports the truncation.
+        if identifiers and not truncated:
+            literal = await asyncio.to_thread(
+                _literal_hits, files, identifiers, settings.agentaus_search_chunk_tokens,
+                _named_files(query, files),
+            )
+            if literal is not None:
+                rlog(logging.INFO, "search %r fast path: %d identifier(s), %d block(s)",
+                     query[:60], len(identifiers), literal.count("--- "))
+                return literal
 
     terms = await expand_query(query, call)
     ranked = await asyncio.to_thread(shortlist, files, terms)
