@@ -15,6 +15,7 @@ from . import batching
 from . import finish
 from . import gate
 from . import graph
+from . import repeat_guard
 from . import harmony
 from . import helper_calls
 from . import ledger
@@ -467,6 +468,7 @@ async def _unguarded_event_stream(
         if _graph_main_loop(received):
             broken += writes_before_workflow(theirs, received, cwd)
         broken += graph.guarded_writes(theirs, received, cwd)
+        broken += repeat_guard.repeated_calls(theirs, received, settings.agentaus_repeat_limit)
         if broken and corrections < settings.agentaus_correction_rounds:
             corrections += 1
             rlog(logging.WARNING, "%d malformed tool call(s): %s; correcting",
@@ -480,6 +482,16 @@ async def _unguarded_event_stream(
         if broken:
             rlog(logging.WARNING, "forwarding %d malformed tool call(s) - out of rounds",
                  len(broken))
+            # A repeat is never forwarded: running it again is the loop being stopped.
+            theirs, dropped = repeat_guard.drop_repeats(theirs, broken)
+            if dropped:
+                rlog(logging.WARNING, "repeat guard: dropped %d repeated tool call(s) - out of "
+                     "rounds to correct them", dropped)
+                if not theirs and not mine:
+                    pending = [repeat_guard.STOP_TEXT]
+                    finish_reason = "stop"
+                    if not buffering:
+                        yield builder.text(pending[0])
         _guard_imports(theirs, received, cwd)
         if not mine:
             theirs = _reads_first(theirs, received)

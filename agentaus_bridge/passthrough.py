@@ -30,6 +30,16 @@ _STRIP_REQUEST_HEADERS = {
 # The bridge's own auth header. It exists so a client can hold both a bridge secret and a
 # real Anthropic credential at once; it is for this bridge only and must never be forwarded.
 BRIDGE_TOKEN_HEADER = "x-agentaus-bridge-token"
+# Sent by GovBot on every bridge run (ANTHROPIC_CUSTOM_HEADERS). A request carrying it goes to
+# Agentaus whatever model it names and is never forwarded to Anthropic, even while passthrough
+# is on for the user's own Claude sessions. GovBot's runs must not spend Claude usage.
+AGENTAUS_ONLY_HEADER = "x-govbot-agentaus-only"
+
+
+def agentaus_only(headers) -> bool:
+    """Whether the caller asked that this request never leave Agentaus."""
+    value = (headers.get(AGENTAUS_ONLY_HEADER) or "").strip().lower()
+    return value not in ("", "0", "false", "no", "off")
 _STRIP_RESPONSE_HEADERS = {
     "content-length", "content-encoding", "transfer-encoding", "connection",
 }
@@ -71,7 +81,8 @@ def _anthropic_request_headers(request: Request) -> dict:
     headers = {
         key: value
         for key, value in request.headers.items()
-        if key.lower() not in _STRIP_REQUEST_HEADERS and key.lower() != BRIDGE_TOKEN_HEADER
+        if key.lower() not in _STRIP_REQUEST_HEADERS
+        and key.lower() not in (BRIDGE_TOKEN_HEADER, AGENTAUS_ONLY_HEADER)
     }
     for name, value in list(headers.items()):
         if _header_carries_bridge_token(name, value):
@@ -141,6 +152,14 @@ async def _passthrough(request: Request, raw: bytes) -> Response:
     dedicated bridge header and any auth header whose value IS the bridge token, so the
     secret never reaches Anthropic while the caller's real key or OAuth token survives.
     """
+    if agentaus_only(request.headers):
+        # The router sends these to Agentaus; this is the safeguard if a new route forgets.
+        return _error_response(
+            400,
+            "invalid_request_error",
+            f"This request carries {AGENTAUS_ONLY_HEADER}, so it may only go to Agentaus; "
+            "it was not forwarded to Anthropic.",
+        )
     if not settings.passthrough_enabled:
         return _error_response(
             400,
