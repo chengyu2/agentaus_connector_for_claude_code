@@ -210,6 +210,37 @@ class RealTesseractOCR(TesseractOCR):
             os.chdir(previous)
 
 
+class VisionRefusal(unittest.TestCase):
+    """Measured: with Vision's system services out of reach (a sandbox), every request
+    returned (False, None) and the tier read the page as empty text instead of failing."""
+
+    def test_a_refused_request_is_told_apart_from_an_empty_page(self):
+        self.assertTrue(pdf._refused((False, None)))
+        self.assertTrue(pdf._refused(False))
+        self.assertFalse(pdf._refused((True, None)))
+        self.assertFalse(pdf._refused(None))
+
+    def test_availability_is_probed_once(self):
+        saved = list(pdf._vision_state)
+        try:
+            pdf._vision_state[:] = [False]
+            self.assertFalse(pdf.vision_available())
+            pdf._vision_state[:] = [True]
+            self.assertTrue(pdf.vision_available())
+        finally:
+            pdf._vision_state[:] = saved
+
+    @unittest.skipUnless(__import__("platform").system() == "Darwin", "macOS only")
+    def test_the_probe_answers_on_a_mac(self):
+        saved = list(pdf._vision_state)
+        try:
+            pdf._vision_state.clear()
+            self.assertIsInstance(pdf.vision_available(), bool)
+            self.assertEqual(len(pdf._vision_state), 1)
+        finally:
+            pdf._vision_state[:] = saved
+
+
 class Routing(unittest.TestCase):
     def test_documents_sends_pdfs_to_the_ladder_not_to_libreoffice(self):
         """LibreOffice opens a PDF as a drawing and returns CSS where text should be."""
