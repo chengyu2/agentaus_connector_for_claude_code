@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from . import flight
+from . import passthrough as passthrough_module
 from . import graph
 from . import in_flight
 from . import sessions
@@ -317,6 +318,7 @@ def _client_authorised(request: Request) -> bool:
 # the recv line, so a reader blames the right mechanism.
 ROUTE_FOLLOWS_SESSION = "subagent of an Agentaus session"
 ROUTE_SUBAGENTS_ONLY = "AGENTAUS_SUBAGENTS_ONLY"
+ROUTE_AGENTAUS_ONLY = "x-govbot-agentaus-only"
 
 
 def _route(request: Request, body: dict, model: str, *, main_loop: bool) -> tuple[bool, str | None]:
@@ -328,6 +330,9 @@ def _route(request: Request, body: dict, model: str, *, main_loop: bool) -> tupl
     sessions' subagents to Claude. Only a main-loop turn (tools offered, no agent id)
     records the session's model: a title or summary call must not flip it.
     """
+    if passthrough_module.agentaus_only(request.headers):
+        # GovBot's runs: Agentaus whatever the model id, never Anthropic (passthrough.py).
+        return True, ROUTE_AGENTAUS_ONLY
     by_model = settings.routes_to_agentaus(model) or not settings.passthrough_enabled
     if (settings.agentaus_subagents_only and not by_model
             and sessions.is_subagent(request.headers, body)):

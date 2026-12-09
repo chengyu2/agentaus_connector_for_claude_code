@@ -23,6 +23,7 @@ from . import documents
 from . import finish
 from . import flight
 from . import graph
+from . import repeat_guard
 from . import helper_calls
 from . import import_guard
 from . import name_check
@@ -98,6 +99,7 @@ from .tool_handling import (
     _validate_tool_calls,
     _with_coerced_calls,
     _with_forced_answer,
+    _without_calls,
     _with_reads_first,
     _with_tool_results,
     _with_unrun_calls,
@@ -624,6 +626,8 @@ async def _handle_agentaus(
             if _graph_main_loop(received):
                 broken += writes_before_workflow(_theirs, received, cwd)
             broken += graph.guarded_writes(_theirs, received, cwd)
+            broken += repeat_guard.repeated_calls(_theirs, received,
+                                                  settings.agentaus_repeat_limit)
             if broken and corrections < settings.agentaus_correction_rounds:
                 corrections += 1
                 rlog(logging.WARNING, "%d malformed tool call(s): %s; correcting",
@@ -634,6 +638,17 @@ async def _handle_agentaus(
             if broken:
                 rlog(logging.WARNING, "forwarding %d malformed tool call(s) - out of "
                      "rounds to correct them", len(broken))
+                # A repeat is never forwarded: running it again is the loop being stopped.
+                kept, dropped = repeat_guard.drop_repeats(_theirs, broken)
+                if dropped:
+                    rlog(logging.WARNING, "repeat guard: dropped %d repeated tool call(s) - "
+                         "out of rounds to correct them", dropped)
+                    gone = {c.get("id") for c in _theirs if all(c is not k for k in kept)}
+                    _theirs = kept
+                    if not _theirs and not mine:
+                        data = _with_forced_answer(data, repeat_guard.STOP_TEXT)
+                    else:
+                        data = _without_calls(data, gone)
             _guard_imports(_theirs, received, cwd)
             data = _with_coerced_calls(data, mine + _theirs)
             # An empty reply is never a valid answer, but it is not a reason to take the

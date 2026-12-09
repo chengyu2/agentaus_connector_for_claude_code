@@ -116,6 +116,19 @@ def _with_forced_answer(data: dict, text: str) -> dict:
     return {**data, "choices": [choice] + choices[1:]}
 
 
+def _without_calls(data: dict, drop: set) -> dict:
+    """A response without the tool calls whose ids are in `drop` (repeat_guard.py)."""
+    choices = list(data.get("choices") or [])
+    if not choices or not drop:
+        return data
+    choice = dict(choices[0] or {})
+    message = dict(choice.get("message") or {})
+    message["tool_calls"] = [c for c in (message.get("tool_calls") or [])
+                             if c.get("id") not in drop] or None
+    choice["message"] = message
+    return {**data, "choices": [choice] + choices[1:]}
+
+
 def _without_bridge_calls(data: dict, drop: set | None = None) -> dict:
     """Strip bridge-owned tool calls from a response.
 

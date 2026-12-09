@@ -665,6 +665,12 @@ class Settings:
     agentaus_correction_rounds: int = field(
         default_factory=lambda: _int("AGENTAUS_CORRECTION_ROUNDS", 3)
     )
+    # A client tool call that repeats the newest this-many identical calls, which all returned
+    # the same result, is refused with a correction instead of being run again; once the
+    # correction rounds are spent it is dropped. 0 turns it off. See repeat_guard.py.
+    agentaus_repeat_limit: int = field(
+        default_factory=lambda: _int("AGENTAUS_REPEAT_LIMIT", 2)
+    )
 
     # --- Finishing the job (finish.py) -------------------------------------------------
     # Before a main-loop turn ends on prose: re-ask when a requested file does not exist,
