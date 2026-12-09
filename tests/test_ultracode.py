@@ -1633,6 +1633,47 @@ class TheGraphRoundD12Fixes(unittest.TestCase):
         # The launch was noted on the way: the session now knows its graph is running.
         self.assertEqual(graph.run_state(graph.note_run(self.compacted(body))), "running")
 
+    def denied(self, text="Review dynamic workflow before running"):
+        use = {"role": "assistant", "content": [{"type": "tool_use", "id": "wf1", "name": "Workflow", "input": {
+            "description": "Implement", "script": graph.DYNAMIC_SCRIPT}}]}
+        result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "wf1",
+                                               "is_error": True, "content": text}]}
+        return use, result
+
+    def test_a_workflow_the_client_refused_turns_the_graph_off_for_the_session(self):
+        # Measured (8 Dec, LCD-2036): headless Claude Code refused the inline script, and each
+        # retry re-ran graph prep, which moved the previous scratch aside.
+        body = self.body(*self.denied())
+        self.assertTrue(graph_turn._workflow_denied(body))
+        self.assertFalse(graph_turn._graph_main_loop(body))
+        prepared = mock.Mock(return_value={})
+        with mock.patch.object(graph, "prepare", prepared):
+            self.assertIsNone(graph_turn._graph_launch(body))
+            self.assertIsNone(graph_turn._graph_waiting_reply(body))
+            call = self.workflow()
+            before = call["arguments"]
+            graph_turn._run_graph_instead([call], body)
+            self.assertEqual(call["arguments"], before, "the call is not re-expanded")
+            self.assertEqual(graph_turn._graph_reruns([call, self.edit()], body),
+                             [(call, graph_turn.WORKFLOW_DENIED)])
+        prepared.assert_not_called()
+        # Claude Code's other refusal wording counts too.
+        self.assertTrue(graph_turn._workflow_denied(self.body(*self.denied(
+            [{"type": "text", "text": "Claude requested permissions to use Workflow, but you haven't granted it yet."}]))))
+
+    def test_only_a_refusal_of_workflow_turns_it_off(self):
+        use, result = self.denied()
+        # A successful launch, an error that is not a refusal, a refused Read: the graph stays on.
+        self.assertFalse(graph_turn._workflow_denied(self.body(*self.launch())))
+        failed = {**result, "content": [{**result["content"][0], "content": "SyntaxError: bad script"}]}
+        self.assertFalse(graph_turn._workflow_denied(self.body(use, failed)))
+        read_use = {"role": "assistant", "content": [{"type": "tool_use", "id": "r9", "name": "Read",
+                                                      "input": {"file_path": "/etc/x"}}]}
+        read_refused = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r9",
+                                                     "is_error": True, "content": "permission denied"}]}
+        self.assertFalse(graph_turn._workflow_denied(self.body(read_use, read_refused)))
+        self.assertTrue(graph_turn._graph_main_loop(self.body(read_use, read_refused)))
+
     def test_only_the_bare_launch_result_is_answered_by_the_bridge(self):
         use, result = self.launch()
         typed = {**result, "content": result["content"] + [{"type": "text", "text": "and check README"}]}
@@ -1859,6 +1900,62 @@ class RewritesSeeTheWholeAnswer(unittest.TestCase):
         self.assertTrue(helper_calls._too_long_to_rewrite(long_answer, "self-review"))
         self.assertFalse(helper_calls._too_long_to_rewrite("short", "self-review"))
 
+
+
+class GraphPrepReadsOnlyTheTasksDocuments(unittest.TestCase):
+    """Measured (8 Dec 2026, LCD-2036): graph prep for a code ticket read a load-test
+    interview, a test-data .docx and an unrelated security review PDF, and gave them to the
+    agents as the task's documents."""
+
+    def repo(self, sources: int = 25, git: bool = True) -> str:
+        import shutil
+        cwd = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cwd, True)
+        if git:
+            os.makedirs(os.path.join(cwd, ".git"))
+        for i in range(sources):
+            with open(os.path.join(cwd, f"m{i}.py"), "w") as fh:
+                fh.write("x = 1\n")
+        return cwd
+
+    FILES = ["apps/dm/test/data/instances/test_doc.docx", "load_test/run/bully_interview.docx",
+             "documentation/mcp/mcphub_security_review.pdf", "docs/design.docx"]
+
+    def files(self, sources: int = 25) -> list:
+        return self.FILES + [f"m{i}.py" for i in range(sources)]
+
+    def test_a_code_base_reads_no_document_the_task_does_not_name(self):
+        cwd = self.repo()
+        self.assertEqual(graph._task_documents(cwd, self.files(), "fix the retry in m3.py"), [])
+
+    def test_a_code_base_reads_the_document_the_task_names(self):
+        cwd = self.repo()
+        self.assertEqual(
+            graph._task_documents(cwd, self.files(), "Implement what docs/design.docx asks"),
+            ["docs/design.docx"])
+        self.assertEqual(
+            graph._task_documents(cwd, self.files(), "see bully_interview.docx"),
+            ["load_test/run/bully_interview.docx"])
+
+    def test_a_document_folder_keeps_its_documents_but_not_test_data(self):
+        cwd = self.repo(sources=2, git=False)
+        self.assertEqual(graph._task_documents(cwd, self.files(2), "answer the RFQ"),
+                         ["documentation/mcp/mcphub_security_review.pdf", "docs/design.docx"])
+
+    def test_prepare_hands_the_agents_no_fixture_documents(self):
+        import shutil
+        import zipfile
+        cwd = self.repo()
+        self.addCleanup(shutil.rmtree, graph.scratch_of(cwd), True)
+        path = os.path.join(cwd, "test", "data", "x.docx")
+        os.makedirs(os.path.dirname(path))
+        w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("word/document.xml", f'<w:document {w}><w:body><w:p><w:r>'
+                       f'<w:t>Interview notes</w:t></w:r></w:p></w:body></w:document>')
+        self.assertEqual(graph.prepare(cwd, "fix the bug in m1.py")["texts"], [])
+        named = graph.prepare(cwd, "summarise test/data/x.docx into m1.py")["texts"]
+        self.assertEqual([t["source"] for t in named], [os.path.join("test", "data", "x.docx")])
 
 if __name__ == "__main__":
     unittest.main()

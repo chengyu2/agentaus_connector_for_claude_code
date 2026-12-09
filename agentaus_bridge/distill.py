@@ -25,6 +25,13 @@ Two properties make this safe rather than merely cheaper:
 
 Errors are never distilled. An `is_error` result is short and its exact text is usually
 the thing being debugged.
+
+A turn never waits on a cold backlog for long (`turn_budget_seconds`). Each condensation
+runs as its own task that the distiller owns, writes its verdict the moment it finishes,
+and keeps running when the turn that started it is cancelled. Measured (7-8 Dec 2026): one
+session crossed the distillation floor with ~370 chunk calls to make; every turn was cut at
+900 s, threw away all of the work, and the same body was re-sent 14 times over 20 hours.
+Now the turn goes ahead with what is ready, and the rest warms the cache for the next one.
 """
 
 from __future__ import annotations
@@ -142,6 +149,8 @@ class ResultDistiller:
         chunk_tokens: int = 4000,
         cache_size: int = 256,
         retry_after_seconds: float = 900.0,
+        turn_budget_seconds: float | None = None,
+        piece_cache_size: int = 4096,
     ) -> None:
         self._summarise = summarise
         self._threshold = threshold_tokens
@@ -152,6 +161,16 @@ class ResultDistiller:
         # was the upstream's, so the result is tried again once this has passed.
         self._failed: dict[str, float] = {}
         self._retry_after = retry_after_seconds
+        # How long one turn waits for condensations still running; None waits for all.
+        # What is not ready by then is sent raw and keeps going in the background.
+        self._turn_budget = turn_budget_seconds
+        # One task per result being condensed, so a re-sent body joins the work already
+        # running instead of queueing a second copy of it.
+        self._inflight: dict[str, asyncio.Task] = {}
+        # Each chunk's condensation, by prompt: a result split into many chunks keeps the
+        # chunks it finished even if another chunk fails.
+        self._pieces: OrderedDict[str, str] = OrderedDict()
+        self._piece_cache_size = piece_cache_size
         self.hits = 0
         self.misses = 0
         self.calls = 0
@@ -167,9 +186,19 @@ class ResultDistiller:
             self._cache.popitem(last=False)
 
     async def _call(self, prompt: str) -> str:
+        key = hashlib.sha256(prompt.encode()).hexdigest()
+        done = self._pieces.get(key)
+        if done is not None:
+            self._pieces.move_to_end(key)
+            return done
         async with hold("distillation", "background"):
             self.calls += 1
-            return (await self._summarise(prompt)) or ""
+            out = (await self._summarise(prompt)) or ""
+        if out.strip():
+            self._pieces[key] = out
+            while len(self._pieces) > self._piece_cache_size:
+                self._pieces.popitem(last=False)
+        return out
 
     async def _condense(self, tool: str, tool_input: str, text: str) -> str:
         pieces = _chunk(text, self._chunk_tokens)
@@ -225,6 +254,78 @@ class ResultDistiller:
                 found[id(block)] = (call_id, text, before, self._key(call_id, text))
         return found
 
+    async def _work(self, key: str, call_id: str, tool: str, tool_input: str, text: str,
+                    before: int):
+        """Condense one result and record its verdict as soon as it is known - not after
+        the whole turn's batch, so a cancelled turn keeps every result that finished.
+
+        Returns the verdict, or None when the condensation failed."""
+        try:
+            outcome = await self._condense(tool, tool_input, text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the raw result is the fallback
+            self.misses += 1
+            # The raw result is worse for the window but correct. Failing the turn over a
+            # compression step would be a bad trade - and so would paying for the same
+            # failure again on the very next turn.
+            self._failed[key] = time.monotonic()
+            log.warning("distillation failed for %s (%s); keeping the raw result, "
+                        "not retried for %.0f s", call_id, exc, self._retry_after)
+            return None
+        self.misses += 1
+        self._failed.pop(key, None)
+        # A distillation that grew is not one worth having. Cache the verdict either way -
+        # the condensation if it passed, REJECTED if not - so the gate is paid at most
+        # once per unique output.
+        verdict = REJECTED if estimate_tokens(outcome) >= before else outcome
+        self._remember(key, verdict)
+        return verdict
+
+    def _start(self, key: str, call_id: str, tool: str, tool_input: str, text: str,
+               before: int) -> asyncio.Task:
+        """The task condensing `key`: the one already running, or a new one."""
+        loop = asyncio.get_running_loop()
+        task = self._inflight.get(key)
+        if task is not None and not task.done() and task.get_loop() is loop:
+            return task
+        task = loop.create_task(self._work(key, call_id, tool, tool_input, text, before))
+        self._inflight[key] = task
+
+        def _forget(done: asyncio.Task, key: str = key) -> None:
+            if self._inflight.get(key) is done:
+                del self._inflight[key]
+        task.add_done_callback(_forget)
+        return task
+
+    def _todo(self, messages: list, oversized: dict) -> dict:
+        """key -> (call_id, tool, input, text, tokens) for each result with no verdict yet
+        and not cooling off from a failure."""
+        now = time.monotonic()
+        index = self._tool_for(messages)
+        todo: dict[str, tuple[str, str, str, str, int]] = {}
+        for call_id, text, before, key in oversized.values():
+            if key in self._cache or key in todo or self._cooling(key, now):
+                continue
+            tool, tool_input = index.get(call_id, ("unknown tool", "{}"))
+            todo[key] = (call_id, tool, tool_input, text, before)
+        return todo
+
+    def warm(self, body: dict) -> int:
+        """Start condensing `body`'s oversized results without waiting for any of them.
+
+        Called below the distillation floor, so the cache fills a few results per turn as
+        they arrive instead of all at once on the turn that crosses the floor. Returns how
+        many condensations it started or joined."""
+        messages = body.get("messages") or []
+        oversized = self._oversized(messages)
+        if not oversized:
+            return 0
+        todo = self._todo(messages, oversized)
+        for key, (call_id, tool, tool_input, text, before) in todo.items():
+            self._start(key, call_id, tool, tool_input, text, before)
+        return len(todo)
+
     def _cooling(self, key: str, now: float) -> bool:
         """Whether this result's last condensation failed too recently to try again."""
         failed_at = self._failed.get(key)
@@ -237,49 +338,36 @@ class ResultDistiller:
         another: the gate bounds how many calls run together, and a turn waits for the
         slowest result instead of the sum of all of them. Measured: fifteen results in
         sequence held one turn for 10 min 48 s before its own call was made.
+
+        The wait is capped at `turn_budget_seconds`. Results not condensed by then are
+        sent raw this turn - compaction and clipping still make the request fit - and
+        their condensations carry on, so a later turn finds them cached. Cancelling the
+        turn does not cancel them either.
         """
         messages = body.get("messages") or []
         oversized = self._oversized(messages)
         if not oversized:
             return body
 
-        # Which results have no verdict yet - and are not cooling off from a failure.
-        now = time.monotonic()
-        index = self._tool_for(messages)
-        todo: dict[str, tuple[str, str, str, str, int]] = {}
-        for call_id, text, before, key in oversized.values():
-            if key in self._cache or key in todo or self._cooling(key, now):
-                continue
-            tool, tool_input = index.get(call_id, ("unknown tool", "{}"))
-            todo[key] = (call_id, tool, tool_input, text, before)
+        todo = self._todo(messages, oversized)
 
         # This call's verdicts, kept here as well as in the cache so a body with more
         # results than the cache holds still gets every one of them.
         fresh: dict[str, str | object] = {}
         if todo:
-            outcomes = await asyncio.gather(
-                *[self._condense(tool, tool_input, text)
-                  for _call_id, tool, tool_input, text, _before in todo.values()],
-                return_exceptions=True,
-            )
-            for (key, (call_id, _tool, _input, _text, before)), outcome in zip(
-                    todo.items(), outcomes):
-                self.misses += 1
-                if isinstance(outcome, BaseException):
-                    # The raw result is worse for the window but correct. Failing the
-                    # turn over a compression step would be a bad trade - and so would
-                    # paying for the same failure again on the very next turn.
-                    self._failed[key] = time.monotonic()
-                    log.warning("distillation failed for %s (%s); keeping the raw result, "
-                                "not retried for %.0f s", call_id, outcome, self._retry_after)
-                    continue
-                self._failed.pop(key, None)
-                # A distillation that grew is not one worth having. Cache the verdict
-                # either way - the condensation if it passed, REJECTED if not - so the
-                # gate is paid at most once per unique output.
-                verdict = REJECTED if estimate_tokens(outcome) >= before else outcome
-                self._remember(key, verdict)
-                fresh[key] = verdict
+            tasks = {key: self._start(key, *item) for key, item in todo.items()}
+            # asyncio.wait, not gather: cancelling this turn must not cancel the work.
+            _done, pending = await asyncio.wait(
+                list(tasks.values()), timeout=self._turn_budget)
+            if pending:
+                log.info("distillation: %d of %d result(s) not ready within %.0f s; sent "
+                         "raw this turn, still condensing for the next",
+                         len(pending), len(tasks), self._turn_budget or 0)
+            for key, task in tasks.items():
+                if task.done() and not task.cancelled() and task.exception() is None:
+                    verdict = task.result()
+                    if verdict is not None:
+                        fresh[key] = verdict
 
         saved = 0
         out_messages = []

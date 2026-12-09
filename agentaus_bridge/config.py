@@ -241,6 +241,17 @@ class Settings:
     rate_limit_max_delay_seconds: float = field(
         default_factory=lambda: _float("BRIDGE_RATE_LIMIT_MAX_DELAY", 20.0)
     )
+    # The Anthropic passthrough hands a 429 back to Claude Code - which has its own backoff -
+    # after this many retries, or once the waits would pass BRIDGE_PASSTHROUGH_429_BUDGET
+    # seconds. Its waits follow the upstream's `retry-after`. Measured 8 Dec 2026: one
+    # passthrough request was retried 67 times over 17 minutes, ~15 s apart, spending the
+    # Claude rate limit every other session shares.
+    passthrough_429_retries: int = field(
+        default_factory=lambda: _int("BRIDGE_PASSTHROUGH_429_RETRIES", 5)
+    )
+    passthrough_429_budget_seconds: float = field(
+        default_factory=lambda: _float("BRIDGE_PASSTHROUGH_429_BUDGET", 180.0)
+    )
 
     # --- Agentaus context window ---------------------------------------------------
     # Agentaus rejects anything over its window with:
@@ -371,6 +382,26 @@ class Settings:
     # 524, and the d14 collapse fed on that.
     agentaus_upstream_floor: int = field(
         default_factory=lambda: _int("AGENTAUS_UPSTREAM_FLOOR", 2)
+    )
+    # Slots the bridge's own background calls (distillation, quality passes) leave to the
+    # turns clients wait on, whatever the adaptive limit has narrowed to. See throttle.py.
+    agentaus_upstream_foreground_reserve: int = field(
+        default_factory=lambda: _int("AGENTAUS_UPSTREAM_FOREGROUND_RESERVE", 2)
+    )
+    # A second Agentaus server (for example rnd-02) to fail over to, with its own key and its
+    # own adaptive limit - see upstreams.py. Off unless both the URL and the key are set.
+    agentaus_fallback_base_url: str = field(
+        default_factory=lambda: os.environ.get("AGENTAUS_FALLBACK_BASE_URL", "").strip().rstrip("/")
+    )
+    agentaus_fallback_path: str = field(
+        default_factory=lambda: os.environ.get("AGENTAUS_FALLBACK_PATH", "").strip()
+    )
+    agentaus_fallback_api_key: str = field(
+        default_factory=lambda: os.environ.get("AGENTAUS_FALLBACK_API_KEY", "").strip()
+    )
+    # The fallback server's own ceiling: a smaller server gets fewer calls at once.
+    agentaus_fallback_concurrency: int = field(
+        default_factory=lambda: _int("AGENTAUS_FALLBACK_CONCURRENCY", 4)
     )
     max_concurrency_is_explicit: bool = field(
         default_factory=lambda: bool(
@@ -507,6 +538,20 @@ class Settings:
     # turns in a row for one result.
     agentaus_distill_retry_after_seconds: float = field(
         default_factory=lambda: _float("AGENTAUS_DISTILL_RETRY_AFTER", 900.0)
+    )
+    # How long one turn waits for condensations still running. What is not ready by then
+    # is sent raw this turn (compaction and clipping still make it fit) and keeps being
+    # condensed for the next turn, even if this one is cancelled. Measured 7-8 Dec 2026:
+    # a session that crossed the floor with ~370 chunk calls to make was cut at 900 s on
+    # every turn, threw the work away, and was re-sent 14 times. 0 waits for all of it.
+    agentaus_distill_turn_budget_seconds: float = field(
+        default_factory=lambda: _float("AGENTAUS_DISTILL_TURN_BUDGET", 45.0)
+    )
+    # Start condensing in the background - without waiting - once a request is this share
+    # of the way to the distillation floor, so the cache fills a few results per turn and
+    # the turn that crosses the floor finds them ready. 0 turns warming off.
+    agentaus_distill_warm_share: float = field(
+        default_factory=lambda: _float("AGENTAUS_DISTILL_WARM_SHARE", 0.5)
     )
 
     # --- Truncated tool output -------------------------------------------------------
@@ -925,6 +970,15 @@ class Settings:
 
     # --- misc ---------------------------------------------------------------------
     log_level: str = field(default_factory=lambda: os.environ.get("BRIDGE_LOG_LEVEL", "info"))
+    # The service's log file (the installer's), rotated past BRIDGE_LOG_MAX_MB with
+    # BRIDGE_LOG_BACKUPS old copies kept - only when stderr really is this file. See
+    # log_files.py. BRIDGE_LOG_MAX_MB=0 turns rotation off.
+    log_file: str = field(default_factory=lambda: os.environ.get(
+        "BRIDGE_LOG_FILE",
+        os.path.join(os.environ.get("TEMP") or os.environ.get("TMP") or os.path.expanduser("~"),
+                     "agentaus-bridge.log") if os.name == "nt" else "/tmp/agentaus-bridge.log"))
+    log_max_mb: float = field(default_factory=lambda: _float("BRIDGE_LOG_MAX_MB", 20.0))
+    log_backups: int = field(default_factory=lambda: _int("BRIDGE_LOG_BACKUPS", 5))
     log_bodies: bool = field(default_factory=lambda: _bool("BRIDGE_LOG_BODIES", False))
     # How much of a body to log. The old fixed 4000 was shorter than the system prompt
     # the bridge builds, so the interesting part - the tool list and the tool_selection
@@ -944,6 +998,13 @@ class Settings:
     @property
     def agentaus_url(self) -> str:
         return f"{self.agentaus_base_url}{self.agentaus_path}"
+
+    @property
+    def agentaus_fallback_url(self) -> str:
+        """The fallback server's completions URL, or "" when failover is off (no URL or no key)."""
+        if not (self.agentaus_fallback_base_url and self.agentaus_fallback_api_key):
+            return ""
+        return f"{self.agentaus_fallback_base_url}{self.agentaus_fallback_path or self.agentaus_path}"
 
     def compact_fraction(self, limit: int) -> float:
         """The fraction of `limit` at which to compact.

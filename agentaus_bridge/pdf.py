@@ -236,12 +236,55 @@ def _vision_ocr(path: str, wanted: list[int]) -> dict[int, str]:
         request.setUsesLanguageCorrection_(True)
         handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(image, None)
         try:
-            handler.performRequests_error_([request], None)
+            done = handler.performRequests_error_([request], None)
         except Exception as exc:
             log.debug("Vision OCR failed on page %d of %s (%s)", index + 1, path, exc)
             continue
+        if _refused(done):
+            # Vision could not run at all - its system services are out of reach (a
+            # sandbox, a session with no access). That is not an empty page: leave it out so
+            # the next tier reads it.
+            log.debug("Vision OCR refused page %d of %s (%s)", index + 1, path, done)
+            continue
         out[index] = "\n".join(lines)
     return out
+
+
+def _refused(done) -> bool:
+    """Whether performRequests:error: said it did not run: PyObjC returns (ok, error)."""
+    if isinstance(done, tuple) and done:
+        return not done[0]
+    return done is False
+
+
+_vision_state: list = []
+
+
+def vision_available() -> bool:
+    """Whether macOS Vision text recognition can run in this process: on a Mac, importable,
+    and able to reach its system services. Measured: under a sandbox that denies them,
+    every request returns (False, None) - and the tier read every page as empty. Probed once
+    on a blank image and remembered."""
+    if _vision_state:
+        return _vision_state[0]
+    ok = False
+    if platform.system() == "Darwin":
+        try:
+            import Quartz
+            import Vision
+            context = Quartz.CGBitmapContextCreate(
+                None, 32, 32, 8, 0, Quartz.CGColorSpaceCreateDeviceRGB(),
+                Quartz.kCGImageAlphaNoneSkipLast)
+            Quartz.CGContextSetRGBFillColor(context, 1, 1, 1, 1)
+            Quartz.CGContextFillRect(context, Quartz.CGRectMake(0, 0, 32, 32))
+            image = Quartz.CGBitmapContextCreateImage(context)
+            request = Vision.VNRecognizeTextRequest.alloc().initWithCompletionHandler_(None)
+            handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(image, None)
+            ok = not _refused(handler.performRequests_error_([request], None))
+        except Exception as exc:  # noqa: BLE001 - unavailable is the answer
+            log.debug("Vision OCR unavailable (%s)", exc)
+    _vision_state.append(ok)
+    return ok
 
 
 def _tesseract_ocr(path: str, wanted: list[int]) -> dict[int, str]:

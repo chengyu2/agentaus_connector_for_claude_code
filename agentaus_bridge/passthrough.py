@@ -20,6 +20,7 @@ from .upstream_http import (
     _describe,
     _is_retryable_exception,
     _sleep_before_retry,
+    retry_after_seconds,
 )
 
 
@@ -185,6 +186,9 @@ async def _passthrough(request: Request, raw: bytes) -> Response:
     headers["content-length"] = str(len(raw))
 
     upstream = None
+    # 429s answered so far, and the seconds spent waiting them out. See
+    # settings.passthrough_429_retries.
+    limited, limited_wait = 0, 0.0
     for attempt in range(settings.max_retries + 1):
         upstream_request = client.build_request(
             request.method, url, headers=headers, content=_upload_slices(raw)
@@ -199,6 +203,22 @@ async def _passthrough(request: Request, raw: bytes) -> Response:
                 )
             await _sleep_before_retry(
                 attempt, _describe(exc), time.monotonic() - attempt_started)
+            continue
+
+        # A rate limit: wait what the upstream asks, a few times, then let Claude Code's own
+        # backoff take over with the 429 as Anthropic sent it.
+        if upstream.status_code == 429 and attempt < settings.max_retries:
+            wait = retry_after_seconds(upstream.headers)
+            limited += 1
+            if (limited > settings.passthrough_429_retries
+                    or limited_wait + (wait or 0.0) > settings.passthrough_429_budget_seconds):
+                rlog(logging.WARNING, "passthrough: HTTP 429 on %d attempt(s), %.0f s waited "
+                     "(retry-after %s); handing it back to the client", limited,
+                     limited_wait, "none" if wait is None else f"{wait:.0f} s")
+                break
+            await upstream.aclose()
+            limited_wait += await _sleep_before_retry(
+                attempt, "HTTP 429", time.monotonic() - attempt_started, at_least=wait)
             continue
 
         # Anthropic's own retry policy, not the Agentaus one: 402 is a billing error

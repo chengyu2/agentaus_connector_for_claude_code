@@ -128,6 +128,12 @@ class RealReaders(unittest.TestCase):
         for name, run in pdf.OCR_TIERS:
             if name == "vision" and not requirements.MAC:
                 continue
+            if name == "vision" and not pdf.vision_available():
+                # Installed but unable to run here (its system services are out of reach,
+                # as under a sandbox). Every other tier is still checked.
+                with self.subTest(tier=name):
+                    self.skipTest("macOS Vision cannot run in this process")
+                continue
             self.assertIn("Invoice 4471", run(self.pdf, [0]).get(0, ""), name)
 
     def test_the_text_tiers_read_it(self):

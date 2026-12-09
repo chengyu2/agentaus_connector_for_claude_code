@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 from collections import OrderedDict
 
 import httpx
@@ -26,6 +27,7 @@ from . import graph
 from . import in_flight
 from . import sessions
 from . import throttle
+from . import upstreams
 from .agentaus_turn import _handle_agentaus
 from .bridge_responses import _error_response
 from .config import settings
@@ -133,6 +135,7 @@ async def healthz() -> JSONResponse:
             "in_flight": in_flight.COUNT,
             "agentaus_url": settings.agentaus_url,
             "agentaus_key_configured": bool(settings.agentaus_api_key),
+            "agentaus_fallback_url": settings.agentaus_fallback_url or None,
             "passthrough": settings.passthrough_enabled,
             "anthropic_upstream": settings.anthropic_base_url,
             "model_markers": settings.agentaus_model_markers,
@@ -181,6 +184,7 @@ async def healthz_upstream() -> JSONResponse:
         _SOURCE_HASH = _source_hash()
     gate = throttle.limit()
     return JSONResponse({**throttle.health().snapshot(gate.limit, gate.ceiling, gate.busy),
+                         "fallback": upstreams.snapshot(),
                          "flights": flight.running(), "source_hash": _SOURCE_HASH})
 
 
@@ -353,6 +357,20 @@ def _route(request: Request, body: dict, model: str, *, main_loop: bool) -> tupl
     return by_model, None
 
 
+def _client_of(request: Request, body: dict) -> tuple[str, str]:
+    """A short session id and the client's working folder name, for the `recv` line: so a
+    GovBot ticket's, a ladder job's and an interactive session's traffic can be told apart
+    in the log."""
+    session = sessions.session_of(request.headers) or ""
+    try:
+        from .augment import working_directory_of
+        cwd = working_directory_of(body) or ""
+    except Exception:  # noqa: BLE001 - a log field is never worth failing a request
+        cwd = ""
+    name = os.path.basename(cwd.rstrip("/\\")) if cwd else ""
+    return (session[:8] or "-"), (name.replace(" ", "_") or "-")
+
+
 @app.post("/v1/messages")
 async def messages(request: Request) -> Response:
     if not _client_authorised(request):
@@ -369,16 +387,19 @@ async def messages(request: Request) -> Response:
     to_agentaus, why = _route(request, body, model, main_loop=True)
 
     _request_id.set(_new_request_id())
+    # Which Agentaus server this session's calls go to is sticky per session (upstreams.py).
+    upstreams.SESSION.set(sessions.session_of(request.headers) or "")
     messages_in = len(body.get("messages") or [])
     rlog(
         logging.INFO,
-        "recv model=%s route=%s stream=%s msgs=%d est=%d bytes=%d",
+        "recv model=%s route=%s stream=%s msgs=%d est=%d bytes=%d session=%s cwd=%s",
         model or "(none)",
         (f"agentaus ({why})" if why else "agentaus" if to_agentaus else "anthropic"),
         wants_stream,
         messages_in,
         estimate_request_tokens(body),
         len(raw),
+        *_client_of(request, body),
     )
 
     if settings.log_bodies:

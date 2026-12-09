@@ -23,10 +23,67 @@ def _graph_main_loop(body: dict) -> bool:
     the session as one skipped the planning pass and held every write for a Workflow call
     the model could not make. Nor once the main loop has delegated with `Agent` (as
     `focus_tools` keeps `Agent` then): loading `Workflow` afterwards must not refuse the write
-    that merges the subagents' results, or relaunch the whole request as a graph."""
+    that merges the subagents' results, or relaunch the whole request as a graph. Nor once
+    Claude Code has refused a `Workflow` call (see `_workflow_denied`)."""
+    return bool(_graph_main_loop_shape(body) and not _workflow_denied(body))
+
+
+def _graph_main_loop_shape(body: dict) -> bool:
+    """`_graph_main_loop` before the refusal check: an opted-in main loop offered `Workflow`."""
     return bool(settings.agentaus_workflow_graph and not is_subagent_turn(body)
                 and workflow_opted_in(body) and workflow_offered(body)
                 and "Agent" not in _tools_used(body))
+
+
+# What Claude Code answers a `Workflow` call it will not run. Measured (8 Dec 2026, GovBot
+# ticket LCD-2036): a headless `claude -p` with `--permission-mode acceptEdits` and no
+# `--allowedTools Workflow` refuses an inline script with "Review dynamic workflow before
+# running"; the bridge then re-ran graph prep for every retry and moved the last scratch aside.
+_DENIAL_MARKS = ("review dynamic workflow", "permission", "haven't granted", "have not granted",
+                 "not allowed", "denied")
+_DENIED_LOGGED: set = set()
+
+
+def _text_of(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content
+                         if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def _workflow_denied(body: dict) -> bool:
+    """Whether Claude Code refused a `Workflow` call earlier in this conversation: an error
+    tool_result for a Workflow tool_use whose text says it was not permitted. The client will
+    refuse the next one too, so the graph is unavailable for the session: no launch, no graph
+    prep, no substitution."""
+    workflow_ids = set()
+    denied = False
+    for message in body.get("messages") or []:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if (message.get("role") == "assistant" and block.get("type") == "tool_use"
+                    and block.get("name") == "Workflow"):
+                workflow_ids.add(block.get("id"))
+            elif (message.get("role") == "user" and block.get("type") == "tool_result"
+                  and block.get("is_error") and block.get("tool_use_id") in workflow_ids):
+                text = _text_of(block.get("content")).lower()
+                if any(mark in text for mark in _DENIAL_MARKS):
+                    denied = True
+    if denied:
+        key = (working_directory_of(body), _original_request(body)[:200])
+        if key not in _DENIED_LOGGED:
+            if len(_DENIED_LOGGED) > 1000:
+                _DENIED_LOGGED.clear()
+            _DENIED_LOGGED.add(key)
+            rlog(logging.WARNING, "workflow denied by the client: the agent graph is off for "
+                 "this session (allow it with --allowedTools Workflow,Agent)")
+    return denied
 
 
 def _writes_plain_text(body: dict) -> bool:
@@ -50,6 +107,11 @@ GRAPH_ALREADY_RAN = (
     "reported. Make the fix its result names yourself: `Read` the lines, copy `old_string` "
     "from that Read exactly (indentation included), and `Edit`."
 )
+WORKFLOW_DENIED = (
+    "Your `Workflow` call was not run: Claude Code refused `Workflow` earlier in this session "
+    "and will refuse it again. Do the work yourself with the other tools: `Read` the files, "
+    "make the change with `Edit` or `Write`, and check it."
+)
 GRAPH_STILL_RUNNING = (
     "Your `Workflow` call was not run: the agent graph is already running in this session "
     "({tasks}). Do not start another. Wait for its result - it arrives in a message "
@@ -58,18 +120,19 @@ GRAPH_STILL_RUNNING = (
 
 
 def _graph_reruns(calls: list, body: dict) -> list:
-    """(call, correction) for a second `Workflow` call in a session whose graph has run.
+    """(call, correction) for a second `Workflow` call in a session whose graph has run, or
+    for any `Workflow` call once Claude Code has refused one (see `_workflow_denied`).
 
     Measured (d12 he10, c1913h): a second graph, started after the first had reported, ran on
     a 0-char task until the 7,200 s kill, and its picks would have taken he10 from 0.8 to 0.6.
     A new request from the user since the graph started may start a new one; while one is
     running, nothing may. Pass the body as the client sent it.
     """
-    if not _graph_main_loop(body):
-        return []
     workflows = [c for c in calls if c.get("name") == "Workflow"]
-    if not workflows:
+    if not workflows or not _graph_main_loop_shape(body):
         return []
+    if _workflow_denied(body):
+        return [(c, WORKFLOW_DENIED) for c in workflows]
     entry = _graph_session(body)
     state = graph.run_state(entry)
     if state == "running":

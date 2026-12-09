@@ -10,6 +10,10 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_API_KEY` | *(required)* | Your Agentaus key |
 | `AGENTAUS_BASE_URL` | `https://agentaus.com.au` | Agentaus host |
 | `AGENTAUS_PATH` | `/api/v1/chat/completions` | Endpoint path |
+| `AGENTAUS_FALLBACK_BASE_URL` | *(off)* | A second Agentaus server (for example rnd-02) to fail over to; needs `AGENTAUS_FALLBACK_API_KEY` too |
+| `AGENTAUS_FALLBACK_API_KEY` | *(off)* | The fallback server's key |
+| `AGENTAUS_FALLBACK_PATH` | `AGENTAUS_PATH` | The fallback server's endpoint path |
+| `AGENTAUS_FALLBACK_CONCURRENCY` | `4` | The fallback server's own adaptive-limit ceiling. A session moves to the fallback while the primary is down, or starts there while every primary slot is busy, and stays on its server otherwise |
 | `AGENTAUS_SYSTEM_PROMPT_OVERWRITE` | `true` | Replace the Agentaus persona with Claude Code's prompt |
 | `AGENTAUS_UPSTREAM_STREAM` | `true` | Request SSE from Agentaus rather than polling for a whole reply |
 | `AGENTAUS_MODEL_MARKERS` | `agentaus` | Comma-separated substrings that route to Agentaus |
@@ -53,6 +57,8 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `BRIDGE_LOG_BODY_CHARS` | `20000` | How much of a body `BRIDGE_LOG_BODIES` logs |
 | `AGENTAUS_DISTILL_RESULTS` | `false` | Condense oversized tool results before sending them. **Off by default** — see [Distillation](behaviours.md#distillation) |
 | `AGENTAUS_DISTILL_THRESHOLD_TOKENS` | `12000` | Results smaller than this are never touched |
+| `AGENTAUS_DISTILL_TURN_BUDGET` | `45` | Seconds a turn waits for condensations; the rest are sent raw and keep condensing for the next turn (0 waits for all) |
+| `AGENTAUS_DISTILL_WARM_SHARE` | `0.5` | Start condensing in the background at this share of the distillation floor (0 is off) |
 | `AGENTAUS_TOOL_LEDGER` | `true` | Append a derived list of tools already run to the system prompt. Costs no Agentaus calls |
 | `AGENTAUS_STABLE_PREFIX` | `true` | Send the notes that change on every call (ledger, task list, finish nudges, a mid-turn plan) after the newest message instead of in the system prompt, so consecutive calls share their prefix and Agentaus' prompt cache covers it. Ultracode turns keep the old placement |
 | `AGENTAUS_GROUNDING_CHECK` | `true` | Check a tool-derived answer against the tools actually run, and strip claims nothing supports |
@@ -101,6 +107,9 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `BRIDGE_RATE_LIMIT_MAX_DELAY` | `20` | Ceiling on the wait after an HTTP 429, from Agentaus or the Anthropic passthrough: each wait is jittered between half the ceiling and the ceiling, and never exceeds it (values under 1 count as 1). A 429 is Agentaus' per-tenant rate window, which reopens in seconds; the outage backoff above is for outages |
 | `BRIDGE_TOKEN` | *(empty)* | Require this token from clients; empty means no client auth. Clients send it as `x-agentaus-bridge-token` (preferred) or, legacy, as `x-api-key`/`Authorization: Bearer`. Guards `/v1/messages`, `/v1/messages/count_tokens` and `/v1/models`; the health probes stay open |
 | `BRIDGE_LOG_LEVEL` | `info` | `debug` for per-request detail |
+| `BRIDGE_LOG_FILE` | `/tmp/agentaus-bridge.log` | The service's log file; rotated only when stderr is this file |
+| `BRIDGE_LOG_MAX_MB` | `20` | Rotate the log file past this size (0 is off) |
+| `BRIDGE_LOG_BACKUPS` | `5` | Old log files kept (`.1` is the newest) |
 | `BRIDGE_LOG_BODIES` | `false` | Log full request bodies — **includes your source code** |
 
 Command-line flags override the file: `--host`, `--port`, `--env-file`, `--log-level`,

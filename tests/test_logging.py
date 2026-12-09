@@ -124,5 +124,77 @@ class TestDiagnosticCoverage(unittest.TestCase):
         self.assertIn("passthrough -> ", self.source)
 
 
+
+class TestDatedRotatedLog(unittest.TestCase):
+    """Measured 8 Dec 2026: 74k undated lines over 23 days in one file; day boundaries could
+    only be found where the clock went backwards."""
+
+    def test_lines_carry_the_date(self):
+        import time
+        from agentaus_bridge import log_files
+        formatter = logging.Formatter(log_files.FORMAT, log_files.DATEFMT)
+        record = logging.LogRecord("agentaus-bridge", logging.INFO, __file__, 1, "hi", (), None)
+        record.created = time.mktime((2026, 12, 9, 13, 5, 7, 0, 0, -1))
+        self.assertRegex(formatter.format(record),
+                         r"^2026-12-09 13:05:07 INFO    agentaus-bridge: hi$")
+
+    def _service_log(self, size: int):
+        """A temp log file held open on a spare descriptor, as launchd holds the real one."""
+        import tempfile
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder, True)
+        path = os.path.join(folder, "agentaus-bridge.log")
+        with open(path, "wb") as fh:
+            fh.write(b"x" * size)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND)
+        self.addCleanup(os.close, fd)
+        return path, fd
+
+    def test_the_service_log_is_rotated_past_its_size(self):
+        from agentaus_bridge import log_files
+        path, fd = self._service_log(2048)
+        rotator = log_files.Rotator(path, 1024, backups=2, fd=fd, also=())
+        self.assertTrue(rotator.maybe_rotate())
+        self.assertEqual(os.path.getsize(path + ".1"), 2048)
+        # The held descriptor now writes to the fresh file, not the old one.
+        os.write(fd, b"after\n")
+        with open(path, "rb") as fh:
+            self.assertEqual(fh.read(), b"after\n")
+        self.assertEqual(os.path.getsize(path + ".1"), 2048)
+
+    def test_older_copies_shift_and_the_oldest_is_dropped(self):
+        from agentaus_bridge import log_files
+        path, fd = self._service_log(2048)
+        for n, body in ((1, b"one"), (2, b"two")):
+            with open(f"{path}.{n}", "wb") as fh:
+                fh.write(body)
+        log_files.Rotator(path, 1024, backups=2, fd=fd, also=()).rotate()
+        with open(path + ".2", "rb") as fh:
+            self.assertEqual(fh.read(), b"one")
+        self.assertFalse(os.path.exists(path + ".3"))
+
+    def test_a_small_log_and_a_terminal_are_left_alone(self):
+        from agentaus_bridge import log_files
+        path, fd = self._service_log(10)
+        self.assertFalse(log_files.Rotator(path, 1024, 2, fd=fd, also=()).maybe_rotate())
+        # stderr under the test runner is not this file: nothing is rotated.
+        other, _ = self._service_log(4096)
+        self.assertFalse(log_files.Rotator(other, 1024, 2).active())
+        self.assertIsNone(log_files.install_rotation(other, 0.001, 2))
+        self.assertFalse(os.path.exists(other + ".1"))
+
+    def test_the_recv_line_names_the_session_and_folder(self):
+        from starlette.requests import Request
+        request = Request({"type": "http", "headers": [
+            (b"x-claude-code-session-id", b"0123456789abcdef")]})
+        body = {"system": "Working directory: /Users/me/ticket-work/inference_server\n",
+                "messages": [{"role": "user", "content": "hi"}]}
+        session, cwd = server._client_of(request, body)
+        self.assertEqual(session, "01234567")
+        self.assertEqual(cwd, "inference_server")
+        self.assertEqual(server._client_of(Request({"type": "http", "headers": []}), {}),
+                         ("-", "-"))
+        self.assertIn("session=%s cwd=%s", _bridge_source())
+
 if __name__ == "__main__":
     unittest.main()

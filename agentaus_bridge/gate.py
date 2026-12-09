@@ -18,6 +18,7 @@ visible stall, which is the exact failure the streaming path was restructured to
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import heapq
 import logging
 import time
@@ -175,16 +176,21 @@ _PRIORITIES = {"urgent": URGENT, "normal": NORMAL, "background": BACKGROUND}
 class _Held:
     """Async context manager that acquires the gate and reports a long wait."""
 
-    __slots__ = ("_label", "_priority", "_started")
+    __slots__ = ("_label", "_priority", "_started", "_token")
 
     def __init__(self, label: str, priority: str) -> None:
         self._label = label
         self._priority = _PRIORITIES.get(priority, NORMAL)
         self._started = 0.0
+        self._token = None
 
     async def __aenter__(self) -> "_Held":
         self._started = time.monotonic()
         await gate().acquire(self._priority)
+        if self._priority == BACKGROUND:
+            # The upstream limit leaves a reserve of slots to the turns clients wait on.
+            from .throttle import BACKGROUND as background_call
+            self._token = background_call.set(True)
         waited = time.monotonic() - self._started
         if waited >= _SLOW_WAIT_SECONDS:
             log.info(
@@ -194,6 +200,11 @@ class _Held:
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
+        if self._token is not None:
+            from .throttle import BACKGROUND as background_call
+            with contextlib.suppress(ValueError):
+                background_call.reset(self._token)
+            self._token = None
         gate().release()
 
 
