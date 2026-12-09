@@ -949,6 +949,15 @@ class Settings:
 
     # --- misc ---------------------------------------------------------------------
     log_level: str = field(default_factory=lambda: os.environ.get("BRIDGE_LOG_LEVEL", "info"))
+    # The service's log file (the installer's), rotated past BRIDGE_LOG_MAX_MB with
+    # BRIDGE_LOG_BACKUPS old copies kept - only when stderr really is this file. See
+    # log_files.py. BRIDGE_LOG_MAX_MB=0 turns rotation off.
+    log_file: str = field(default_factory=lambda: os.environ.get(
+        "BRIDGE_LOG_FILE",
+        os.path.join(os.environ.get("TEMP") or os.environ.get("TMP") or os.path.expanduser("~"),
+                     "agentaus-bridge.log") if os.name == "nt" else "/tmp/agentaus-bridge.log"))
+    log_max_mb: float = field(default_factory=lambda: _float("BRIDGE_LOG_MAX_MB", 20.0))
+    log_backups: int = field(default_factory=lambda: _int("BRIDGE_LOG_BACKUPS", 5))
     log_bodies: bool = field(default_factory=lambda: _bool("BRIDGE_LOG_BODIES", False))
     # How much of a body to log. The old fixed 4000 was shorter than the system prompt
     # the bridge builds, so the interesting part - the tool list and the tool_selection

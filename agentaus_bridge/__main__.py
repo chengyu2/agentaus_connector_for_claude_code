@@ -94,11 +94,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.log_level:
         settings.log_level = args.log_level
 
-    logging.basicConfig(
-        level=getattr(logging, settings.log_level.upper(), logging.INFO),
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    from . import log_files
+
+    # Dated lines, and the service's log file rotated rather than growing for ever.
+    log_files.configure(getattr(logging, settings.log_level.upper(), logging.INFO))
+    log_files.install_rotation(settings.log_file, settings.log_max_mb, settings.log_backups)
     log = logging.getLogger("agentaus-bridge")
     if count:
         log.info("loaded %d settings from %s", count, env_path)

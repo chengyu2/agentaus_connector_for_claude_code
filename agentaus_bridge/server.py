@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 from collections import OrderedDict
 
 import httpx
@@ -353,6 +354,20 @@ def _route(request: Request, body: dict, model: str, *, main_loop: bool) -> tupl
     return by_model, None
 
 
+def _client_of(request: Request, body: dict) -> tuple[str, str]:
+    """A short session id and the client's working folder name, for the `recv` line: so a
+    GovBot ticket's, a ladder job's and an interactive session's traffic can be told apart
+    in the log."""
+    session = sessions.session_of(request.headers) or ""
+    try:
+        from .augment import working_directory_of
+        cwd = working_directory_of(body) or ""
+    except Exception:  # noqa: BLE001 - a log field is never worth failing a request
+        cwd = ""
+    name = os.path.basename(cwd.rstrip("/\\")) if cwd else ""
+    return (session[:8] or "-"), (name.replace(" ", "_") or "-")
+
+
 @app.post("/v1/messages")
 async def messages(request: Request) -> Response:
     if not _client_authorised(request):
@@ -372,13 +387,14 @@ async def messages(request: Request) -> Response:
     messages_in = len(body.get("messages") or [])
     rlog(
         logging.INFO,
-        "recv model=%s route=%s stream=%s msgs=%d est=%d bytes=%d",
+        "recv model=%s route=%s stream=%s msgs=%d est=%d bytes=%d session=%s cwd=%s",
         model or "(none)",
         (f"agentaus ({why})" if why else "agentaus" if to_agentaus else "anthropic"),
         wants_stream,
         messages_in,
         estimate_request_tokens(body),
         len(raw),
+        *_client_of(request, body),
     )
 
     if settings.log_bodies:

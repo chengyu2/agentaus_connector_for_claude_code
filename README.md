@@ -1208,6 +1208,9 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `BRIDGE_TURN_TIMEOUT` | `900` | Wall-clock ceiling on one streamed Agentaus turn. `0` disables |
 | `BRIDGE_TOKEN` | *(empty)* | Require this token from clients; empty means no client auth. Clients send it as `x-agentaus-bridge-token` (preferred) or, legacy, as `x-api-key`/`Authorization: Bearer` |
 | `BRIDGE_LOG_LEVEL` | `info` | `debug` for per-request detail |
+| `BRIDGE_LOG_FILE` | `/tmp/agentaus-bridge.log` | The service's log file; rotated only when stderr is this file |
+| `BRIDGE_LOG_MAX_MB` | `20` | Rotate the log file past this size (0 is off) |
+| `BRIDGE_LOG_BACKUPS` | `5` | Old log files kept (`.1` is the newest) |
 | `BRIDGE_LOG_BODIES` | `false` | Log full request bodies, which include your source code |
 | `AGENTAUS_PROMPT_STYLE` | `markdown` | How the bridge lays out what it writes for Agentaus: `markdown` or `xml` |
 | `AGENTAUS_LIVE_DRAFT` | `true` | Stream tokens into a thinking block while the answer is held for checks |
