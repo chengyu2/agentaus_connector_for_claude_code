@@ -614,6 +614,17 @@ class Settings:
     agentaus_search_max_chunks: int = field(
         default_factory=lambda: _int("AGENTAUS_SEARCH_MAX_CHUNKS", 120)
     )
+    # Soft deadline for one search's excerpt reads, in seconds. The search keeps the
+    # excerpts that already answered and reports the rest rather than losing everything
+    # to the tool timeout. 0 turns the soft deadline off.
+    agentaus_search_soft_deadline_seconds: float = field(
+        default_factory=lambda: _float("AGENTAUS_SEARCH_SOFT_DEADLINE", 180.0)
+    )
+    # Once half the excerpts are in, a straggler gets this many times the first excerpt's
+    # time (but never less than 30 s from the start) before the search stops waiting. 0 = off.
+    agentaus_search_straggler_factor: float = field(
+        default_factory=lambda: _float("AGENTAUS_SEARCH_STRAGGLER_FACTOR", 3.0)
+    )
     # Below this many shortlisted files, distrust the shortlist and read everything.
     # This is the case a keyword prefilter gets wrong: the words simply are not there.
     agentaus_search_min_candidates: int = field(

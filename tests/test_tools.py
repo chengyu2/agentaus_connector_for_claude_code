@@ -12,6 +12,7 @@ import asyncio
 import os
 import sys
 import tempfile
+import time
 import unittest
 from xml_style import setUpModule, tearDownModule  # noqa: E402,F401
 
@@ -826,3 +827,229 @@ class TestZoomSizesInTokensOnly(unittest.TestCase):
         ratio = max(sizes) / min(sizes)
         self.assertLess(ratio, 3.0,
                         f"code and prose returned wildly different sizes: {sizes}")
+
+
+class TestSoftDeadline(unittest.TestCase):
+    """A slow excerpt must not cost the excerpts that already answered."""
+
+    def _settings(self, soft: float, straggler: float, floor: float = 30.0):
+        previous = (settings.agentaus_search_soft_deadline_seconds,
+                    settings.agentaus_search_straggler_factor, tools._STRAGGLER_FLOOR_SECONDS)
+        settings.agentaus_search_soft_deadline_seconds = soft
+        settings.agentaus_search_straggler_factor = straggler
+        tools._STRAGGLER_FLOOR_SECONDS = floor
+        self.addCleanup(self._restore, previous)
+
+    @staticmethod
+    def _restore(previous):
+        (settings.agentaus_search_soft_deadline_seconds,
+         settings.agentaus_search_straggler_factor, tools._STRAGGLER_FLOOR_SECONDS) = previous
+
+    @staticmethod
+    def _caller(slow_file: str | None, state: dict):
+        async def call(prompt: str) -> str:
+            if "<question>" in prompt and "<excerpt" not in prompt and "list the literal strings" in prompt.lower():
+                return "value"
+            if slow_file and slow_file in prompt:
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    state["cancelled"] = True
+                    raise
+                return "1: too late"
+            await asyncio.sleep(0.05)
+            for i in range(6):
+                if f"f{i}.py" in prompt:
+                    return f"1: value = {i}"
+            return "NONE"
+        return call
+
+    def _search(self, call):
+        files = {f"f{i}.py": f"value = {i}\n" for i in range(6)}
+        with _Tree(files) as tree:
+            out = run(tools.run_search("where is value", tree.path, None, call, default_path=tree.path))
+            return out.replace(tree.path, "<root>")
+
+    def test_keeps_the_answers_and_names_the_straggler(self):
+        self._settings(soft=0.5, straggler=0)
+        state: dict = {}
+        started = time.monotonic()
+        out = self._search(self._caller("f5.py", state))
+        self.assertLess(time.monotonic() - started, 10)
+        for i in range(5):
+            self.assertIn(f"value = {i}", out)
+        self.assertIn("Read 5 of 6 excerpts; stopped waiting", out)
+        self.assertIn("f5.py:1-1", out)
+        self.assertNotIn("too late", out)
+        self.assertTrue(state.get("cancelled"), "the straggler was left running")
+
+    def test_straggler_rule_stops_waiting_once_half_are_in(self):
+        self._settings(soft=0, straggler=3.0, floor=0.3)
+        state: dict = {}
+        started = time.monotonic()
+        out = self._search(self._caller("f5.py", state))
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIn("Read 5 of 6 excerpts; stopped waiting", out)
+        self.assertTrue(state.get("cancelled"))
+
+    def test_output_unchanged_when_everything_answers_in_time(self):
+        self._settings(soft=60, straggler=3.0)
+        with_deadline = self._search(self._caller(None, {}))
+        self._settings(soft=0, straggler=0)
+        without = self._search(self._caller(None, {}))
+        self.assertEqual(with_deadline, without)
+        self.assertNotIn("stopped waiting", with_deadline)
+
+    def test_none_answers_are_not_reported_as_unread(self):
+        self._settings(soft=60, straggler=3.0)
+        with _Tree({"a.py": "x = 1\n", "b.py": "y = 2\n"}) as tree:
+            call = responder(terms="x\ny", hit_on="a.py", answer="1: x = 1")
+            out = run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+        self.assertNotIn("stopped waiting", out)
+
+
+class TestPicksFloor(unittest.TestCase):
+    """The floor counts the outline's picks, not the windows they merge into."""
+
+    def test_several_picks_in_one_place_stay_an_aimed_read(self):
+        body = "".join(f"line_{i} = {i}\n" for i in range(1, 2001))
+        with _Tree({"big.py": body}) as tree:
+            path = os.path.join(tree.path, "big.py")
+            picks = [(path, 100), (path, 102), (path, 104), (path, 106)]
+            sections = tools.sections_around(path, [100, 102, 104, 106])
+            chunks, aimed, _total = tools._collect_chunks(picks, [path], 2000, ["line_100"])
+        self.assertTrue(aimed)
+        self.assertLess(len(sections), tools.settings.agentaus_search_min_candidates)
+        self.assertEqual([(p, s, e) for p, s, e, _b in chunks], [(p, s, e) for p, s, e, _b in sections])
+
+    def test_two_picks_still_add_the_whole_file_behind_them(self):
+        body = "".join(f"line_{i} = {i}\n" for i in range(1, 2001))
+        with _Tree({"big.py": body}) as tree:
+            path = os.path.join(tree.path, "big.py")
+            picks = [(path, 100), (path, 102)]
+            sections = tools.sections_around(path, [100, 102])
+            chunks, aimed, _total = tools._collect_chunks(picks, [path], 2000, ["line_100"])
+        self.assertFalse(aimed)
+        self.assertGreater(len(chunks), len(sections))
+
+
+class TestSearchLogCarriesRequestId(unittest.TestCase):
+    def test_search_line_names_the_request(self):
+        from agentaus_bridge import request_log
+        token = request_log._request_id.set("abc12345")
+        try:
+            with _Tree({"a.py": "x = 1\n"}) as tree, \
+                    self.assertLogs("agentaus-bridge", level="INFO") as logs:
+                run(tools.run_search("where is x", tree.path, None,
+                                     responder(terms="x"), default_path=tree.path))
+        finally:
+            request_log._request_id.reset(token)
+        self.assertTrue(any("req abc12345" in line and "search 'where is x'" in line
+                            for line in logs.output), logs.output)
+
+
+class TestSoftDeadlineReviewFindings(TestSoftDeadline):
+    """Regressions found by review of the soft deadline."""
+
+    def test_cancelling_the_search_cancels_its_reads(self):
+        self._settings(soft=0, straggler=0)
+        state = {"started": 0, "finished": 0}
+
+        async def call(prompt: str) -> str:
+            if "<question>" in prompt and "<excerpt" not in prompt and "list the literal strings" in prompt.lower():
+                return "value"
+            state["started"] += 1
+            await asyncio.sleep(1.0)
+            state["finished"] += 1
+            return "NONE"
+
+        async def scenario(root):
+            search = asyncio.ensure_future(tools.run_search("where is value", root, None, call, default_path=root))
+            await asyncio.sleep(0.3)
+            search.cancel()
+            await asyncio.gather(search, return_exceptions=True)
+            await asyncio.sleep(1.5)
+
+        with _Tree({f"f{i}.py": f"value = {i}\n" for i in range(4)}) as tree:
+            run(scenario(tree.path))
+        self.assertGreater(state["started"], 0)
+        self.assertEqual(state["finished"], 0, "reads kept running after the search was cancelled")
+
+    def test_little_tool_time_left_still_reads(self):
+        self._settings(soft=0, straggler=0)
+        files = {f"f{i}.py": f"value = {i}\n" for i in range(3)}
+        with _Tree(files) as tree:
+            async def scenario():
+                token = tools._deadline.set(time.monotonic() + 15)
+                try:
+                    return await tools.run_search("where is value", tree.path, None,
+                                                  self._caller(None, {}), default_path=tree.path)
+                finally:
+                    tools._deadline.reset(token)
+            out = run(scenario())
+        self.assertNotIn("stopped waiting", out)
+        for i in range(3):
+            self.assertIn(f"value = {i}", out)
+
+    def test_excerpts_queued_at_the_gate_are_not_stragglers(self):
+        self._settings(soft=0, straggler=3.0, floor=0.3)
+        previous = (settings.agentaus_max_concurrency, settings.max_concurrency_is_explicit)
+        settings.agentaus_max_concurrency = 2
+        settings.max_concurrency_is_explicit = True
+        gate.reset()
+        try:
+            async def even(prompt: str) -> str:
+                if "<question>" in prompt and "<excerpt" not in prompt and "list the literal strings" in prompt.lower():
+                    return "value"
+                await asyncio.sleep(0.2)
+                return "NONE"
+            with _Tree({f"f{i}.py": f"value = {i}\n" for i in range(8)}) as tree:
+                out = run(tools.run_search("where is value", tree.path, None, even, default_path=tree.path))
+        finally:
+            settings.agentaus_max_concurrency, settings.max_concurrency_is_explicit = previous
+            gate.reset()
+        self.assertNotIn("stopped waiting", out)
+        self.assertIn("Searched 8 of 8", out)
+
+    def test_a_slow_merge_falls_back_to_the_raw_hits(self):
+        self._settings(soft=0, straggler=0)
+        previous = settings.agentaus_search_chunk_tokens
+        settings.agentaus_search_chunk_tokens = 5
+        self.addCleanup(setattr, settings, "agentaus_search_chunk_tokens", previous)
+
+        async def call(prompt: str) -> str:
+            if "<question>" in prompt and "<excerpt" not in prompt and "list the literal strings" in prompt.lower():
+                return "value"
+            if "<excerpt" not in prompt:          # the merge
+                await asyncio.sleep(30)
+                return "merged"
+            for i in range(3):
+                if f"f{i}.py" in prompt:
+                    return f"1: value = {i} with enough words to pass the merge threshold"
+            return "NONE"
+
+        with _Tree({f"f{i}.py": f"value = {i}\n" for i in range(3)}) as tree:
+            async def scenario():
+                token = tools._deadline.set(time.monotonic() + 6.5)
+                try:
+                    return await tools.run_search("where is value", tree.path, None, call, default_path=tree.path)
+                finally:
+                    tools._deadline.reset(token)
+            started = time.monotonic()
+            out = run(scenario())
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIn("value = 0", out)
+        self.assertNotIn("merged", out)
+
+
+class TestPicksFloorReviewFindings(unittest.TestCase):
+    def test_picks_that_land_nowhere_do_not_count(self):
+        body = "".join(f"line_{i} = {i}\n" for i in range(1, 2001))
+        with _Tree({"big.py": body, "empty1.py": "", "empty2.py": ""}) as tree:
+            big = os.path.join(tree.path, "big.py")
+            picks = [(big, 100), (os.path.join(tree.path, "empty1.py"), 1),
+                     (os.path.join(tree.path, "empty2.py"), 1), (big, 999999)]
+            sections = tools.sections_around(big, [100, 999999])
+            chunks, aimed, _total = tools._collect_chunks(picks, [big], 2000, ["line_100"])
+        self.assertFalse(aimed)
+        self.assertGreater(len(chunks), len(sections))
