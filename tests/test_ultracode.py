@@ -1633,6 +1633,47 @@ class TheGraphRoundD12Fixes(unittest.TestCase):
         # The launch was noted on the way: the session now knows its graph is running.
         self.assertEqual(graph.run_state(graph.note_run(self.compacted(body))), "running")
 
+    def denied(self, text="Review dynamic workflow before running"):
+        use = {"role": "assistant", "content": [{"type": "tool_use", "id": "wf1", "name": "Workflow", "input": {
+            "description": "Implement", "script": graph.DYNAMIC_SCRIPT}}]}
+        result = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "wf1",
+                                               "is_error": True, "content": text}]}
+        return use, result
+
+    def test_a_workflow_the_client_refused_turns_the_graph_off_for_the_session(self):
+        # Measured (8 Dec, LCD-2036): headless Claude Code refused the inline script, and each
+        # retry re-ran graph prep, which moved the previous scratch aside.
+        body = self.body(*self.denied())
+        self.assertTrue(graph_turn._workflow_denied(body))
+        self.assertFalse(graph_turn._graph_main_loop(body))
+        prepared = mock.Mock(return_value={})
+        with mock.patch.object(graph, "prepare", prepared):
+            self.assertIsNone(graph_turn._graph_launch(body))
+            self.assertIsNone(graph_turn._graph_waiting_reply(body))
+            call = self.workflow()
+            before = call["arguments"]
+            graph_turn._run_graph_instead([call], body)
+            self.assertEqual(call["arguments"], before, "the call is not re-expanded")
+            self.assertEqual(graph_turn._graph_reruns([call, self.edit()], body),
+                             [(call, graph_turn.WORKFLOW_DENIED)])
+        prepared.assert_not_called()
+        # Claude Code's other refusal wording counts too.
+        self.assertTrue(graph_turn._workflow_denied(self.body(*self.denied(
+            [{"type": "text", "text": "Claude requested permissions to use Workflow, but you haven't granted it yet."}]))))
+
+    def test_only_a_refusal_of_workflow_turns_it_off(self):
+        use, result = self.denied()
+        # A successful launch, an error that is not a refusal, a refused Read: the graph stays on.
+        self.assertFalse(graph_turn._workflow_denied(self.body(*self.launch())))
+        failed = {**result, "content": [{**result["content"][0], "content": "SyntaxError: bad script"}]}
+        self.assertFalse(graph_turn._workflow_denied(self.body(use, failed)))
+        read_use = {"role": "assistant", "content": [{"type": "tool_use", "id": "r9", "name": "Read",
+                                                      "input": {"file_path": "/etc/x"}}]}
+        read_refused = {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "r9",
+                                                     "is_error": True, "content": "permission denied"}]}
+        self.assertFalse(graph_turn._workflow_denied(self.body(read_use, read_refused)))
+        self.assertTrue(graph_turn._graph_main_loop(self.body(read_use, read_refused)))
+
     def test_only_the_bare_launch_result_is_answered_by_the_bridge(self):
         use, result = self.launch()
         typed = {**result, "content": result["content"] + [{"type": "text", "text": "and check README"}]}
