@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import heapq
 import logging
 import time
 
@@ -96,72 +95,90 @@ class _PriorityGate:
     which is how a run comes to spend 1236 waits on slots while the thing being waited
     for is a quality pass nobody asked for. Urgent waiters are served first here, and
     background waiters take what is left.
+
+    Within one priority, a waiter whose owner already holds several slots yields to a
+    waiter whose owner holds fewer: one large search queues dozens of excerpt reads, and
+    a small search arriving later must not wait behind all of them.
     """
 
-    __slots__ = ("_capacity", "_free", "_waiters", "_sequence")
+    __slots__ = ("_capacity", "_free", "_waiters", "_sequence", "_held")
 
     def __init__(self, capacity: int) -> None:
         self._capacity = capacity
         self._free = capacity
-        # A heap of (priority, arrival, future) - priority first, then arrival, so
-        # equal-priority waiters still queue fairly rather than by chance. A list that
-        # is re-sorted on every acquire and shifted from the front on every release is
-        # O(n) per operation; the heap keeps both at O(log n). Cancelled waiters are
-        # left in place and skipped lazily when they surface (their future is `done`),
-        # and swept from the top before taking a free slot.
+        # Waiters as a list of [priority, arrival, future, owner]. With at most a few
+        # dozen waiters a linear scan on each hand-off is simpler than a heap, and the
+        # scan is required anyway: the fairness key includes how many slots the owner
+        # holds right now, which changes while waiters sit queued. Cancelled waiters are
+        # left in place (their future is `done`) and swept lazily.
         self._waiters: list = []
         self._sequence = 0
+        # Slots each owner holds right now; an owner with no entry holds 0.
+        self._held: dict = {}
 
     @property
     def capacity(self) -> int:
         return self._capacity
 
-    async def acquire(self, priority: int) -> None:
+    async def acquire(self, priority: int, owner=None) -> None:
         if self._free > 0:
-            # With lazy deletion a cancelled waiter can sit at the top of the heap; a
-            # new acquire must sweep it before taking a free slot, or the fast path
-            # would wait behind a waiter nobody is going to release for.
+            # With lazy deletion a cancelled waiter can sit in the queue; a new acquire
+            # must sweep it before taking a free slot, or the fast path would wait
+            # behind a waiter nobody is going to release for.
             self._discard_dead()
         if self._free > 0 and not self._waiters:
             self._free -= 1
+            if owner is not None:
+                self._held[owner] = self._held.get(owner, 0) + 1
             return
         loop = asyncio.get_event_loop()
         future = loop.create_future()
         self._sequence += 1
-        heapq.heappush(self._waiters, (priority, self._sequence, future))
+        self._waiters.append([priority, self._sequence, future, owner])
         try:
             await future
         except asyncio.CancelledError:
             # Cancelled while queued: leave no ghost waiter behind, and if a slot was
             # handed to us in the same tick, pass it on rather than leaking capacity.
             if future.done() and not future.cancelled():
-                self._release_one()
+                self._release_one(owner)
             else:
                 # Still queued and nothing will ever await it. Mark it dead rather
-                # than leaving a pending future in the heap: a release would otherwise
+                # than leaving a pending future in the queue: a release would otherwise
                 # "serve" it and consume a slot nobody ever holds.
                 future.cancel()
             raise
 
-    def release(self) -> None:
-        self._release_one()
+    def release(self, owner=None) -> None:
+        self._release_one(owner)
 
     def _discard_dead(self) -> None:
-        """Pop cancelled waiters off the top of the heap.
+        """Drop cancelled waiters from the queue.
 
         Lazy deletion: entries whose future is `done` are never served, so they are
         removed here - and only here, and only when they would otherwise block a live
         waiter or a free slot.
         """
-        while self._waiters and self._waiters[0][2].done():
-            heapq.heappop(self._waiters)
+        self._waiters = [w for w in self._waiters if not w[2].done()]
 
-    def _release_one(self) -> None:
-        while self._waiters:
-            _priority, _seq, future = heapq.heappop(self._waiters)
-            if not future.done():
-                future.set_result(None)
-                return
+    def _release_one(self, owner=None) -> None:
+        if owner is not None:
+            held = self._held.get(owner, 0) - 1
+            if held > 0:
+                self._held[owner] = held
+            else:
+                self._held.pop(owner, None)
+        live = [w for w in self._waiters if not w[2].done()]
+        if live:
+            best = min(
+                live,
+                key=lambda w: (w[0], 0 if w[3] is None else self._held.get(w[3], 0), w[1]),
+            )
+            self._waiters.remove(best)
+            best[2].set_result(None)
+            if best[3] is not None:
+                self._held[best[3]] = self._held.get(best[3], 0) + 1
+            return
         self._free = min(self._capacity, self._free + 1)
 
 
@@ -176,17 +193,18 @@ _PRIORITIES = {"urgent": URGENT, "normal": NORMAL, "background": BACKGROUND}
 class _Held:
     """Async context manager that acquires the gate and reports a long wait."""
 
-    __slots__ = ("_label", "_priority", "_started", "_token")
+    __slots__ = ("_label", "_priority", "_started", "_token", "_owner")
 
-    def __init__(self, label: str, priority: str) -> None:
+    def __init__(self, label: str, priority: str, owner=None) -> None:
         self._label = label
         self._priority = _PRIORITIES.get(priority, NORMAL)
         self._started = 0.0
         self._token = None
+        self._owner = owner
 
     async def __aenter__(self) -> "_Held":
         self._started = time.monotonic()
-        await gate().acquire(self._priority)
+        await gate().acquire(self._priority, self._owner)
         if self._priority == BACKGROUND:
             # The upstream limit leaves a reserve of slots to the turns clients wait on.
             from .throttle import BACKGROUND as background_call
@@ -205,14 +223,18 @@ class _Held:
             with contextlib.suppress(ValueError):
                 background_call.reset(self._token)
             self._token = None
-        gate().release()
+        gate().release(self._owner)
 
 
-def hold(label: str = "helper call", priority: str = "normal") -> _Held:
+def hold(label: str = "helper call", priority: str = "normal", owner=None) -> _Held:
     """`async with hold("search", "urgent"):` around one bridge-initiated call.
 
     "urgent"     - a turn is blocked on this; serve it first.
     "normal"     - the default.
     "background" - improves quality but the turn is correct without it, so it yields.
+
+    `owner` groups calls that belong to one logical request (one search's excerpt
+    reads); within a priority, an owner already holding slots yields to one holding
+    fewer, so a small search is not buried behind a large one.
     """
-    return _Held(label, priority)
+    return _Held(label, priority, owner)

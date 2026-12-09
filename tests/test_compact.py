@@ -764,3 +764,135 @@ class TestPriorityGate(unittest.TestCase):
     def test_the_cap_follows_a_settings_change(self):
         self.settings.agentaus_max_concurrency = 5
         self.assertEqual(self.gate.gate().capacity, 5)
+
+    def test_a_small_search_is_not_buried_behind_a_large_one(self):
+        """Capacity 2. Owner A queues 6 urgent acquires (2 run, 4 wait); owner B then
+        queues 1 urgent acquire. On the next release B gets the slot before A's
+        remaining waiters."""
+        import asyncio as aio
+        self.settings.agentaus_max_concurrency = 2
+        self.gate.reset()
+        order = []
+
+        async def main():
+            g = self.gate.gate()
+            a_tasks = [aio.ensure_future(g.acquire(0, owner="A")) for _ in range(6)]
+            await aio.sleep(0)  # A's first two take the slots, the rest queue
+            b_task = aio.ensure_future(g.acquire(0, owner="B"))
+            await aio.sleep(0)  # B queues behind A's four
+            # Release one of A's two held slots: B must get it before A's waiters.
+            g.release(owner="A")
+            await aio.sleep(0)
+            order.append("B" if b_task.done() else "A")
+            # Drain everything so the gate is left clean.
+            for _ in range(6):
+                g.release(owner="A")
+            g.release(owner="B")
+            await aio.gather(*a_tasks, b_task)
+
+        run(main())
+        self.assertEqual(order, ["B"], "the small search waited behind the large one")
+
+    def test_same_priority_no_owners_is_first_come_first_served(self):
+        import asyncio as aio
+        self.settings.agentaus_max_concurrency = 1
+        self.gate.reset()
+        order = []
+
+        async def main():
+            g = self.gate.gate()
+            await g.acquire(1)
+            tasks = [aio.ensure_future(g.acquire(1)) for _ in range(3)]
+            await aio.sleep(0)
+            for i in range(3):
+                g.release()
+                await aio.sleep(0)
+                order.append(i if tasks[i].done() else -1)
+            await aio.gather(*tasks)
+
+        run(main())
+        self.assertEqual(order, [0, 1, 2], f"arrival order was lost: {order}")
+
+    def test_normal_never_goes_ahead_of_urgent_whatever_the_holdings(self):
+        """A normal waiter never goes ahead of an urgent one, even when the urgent
+        waiter's owner already holds every slot."""
+        import asyncio as aio
+        self.settings.agentaus_max_concurrency = 2
+        self.gate.reset()
+        order = []
+
+        async def main():
+            g = self.gate.gate()
+            # A holds both slots; A's urgent waiter and a normal waiter both queue.
+            await g.acquire(0, owner="A")
+            await g.acquire(0, owner="A")
+            urgent = aio.ensure_future(g.acquire(0, owner="A"))
+            normal = aio.ensure_future(g.acquire(1))
+            await aio.sleep(0)
+            g.release(owner="A")
+            await aio.sleep(0)
+            order.append("urgent" if urgent.done() else "normal")
+            g.release(owner="A")
+            await aio.sleep(0)
+            order.append("urgent" if urgent.done() else "normal")
+            await aio.gather(urgent, normal)
+
+        run(main())
+        self.assertEqual(order, ["urgent", "urgent"],
+                         f"normal went ahead of urgent: {order}")
+
+    def test_cancelling_a_queued_waiter_leaks_no_slot(self):
+        """Capacity is back to full after everything releases, even with a cancelled
+        queued waiter."""
+        import asyncio as aio
+        self.settings.agentaus_max_concurrency = 2
+        self.gate.reset()
+
+        async def main():
+            g = self.gate.gate()
+            await g.acquire(0, owner="A")
+            await g.acquire(0, owner="A")
+            doomed = aio.ensure_future(g.acquire(0, owner="A"))
+            await aio.sleep(0)
+            doomed.cancel()
+            try:
+                await doomed
+            except aio.CancelledError:
+                pass
+            g.release(owner="A")
+            g.release(owner="A")
+            # Both slots must be free again: two fresh acquires must not queue.
+            first = aio.ensure_future(g.acquire(1))
+            second = aio.ensure_future(g.acquire(1))
+            await aio.sleep(0)
+            self.assertTrue(first.done() and second.done(),
+                            "a cancelled waiter leaked a slot")
+            g.release()
+            g.release()
+
+        run(main())
+
+    def test_a_freed_slot_always_goes_to_a_live_waiter(self):
+        """A slot freed while waiters exist always goes to a live waiter, never back
+        to the free pool."""
+        import asyncio as aio
+        self.settings.agentaus_max_concurrency = 1
+        self.gate.reset()
+
+        async def main():
+            g = self.gate.gate()
+            await g.acquire(0, owner="A")
+            ghost = aio.ensure_future(g.acquire(0, owner="A"))
+            live = aio.ensure_future(g.acquire(0, owner="B"))
+            await aio.sleep(0)
+            ghost.cancel()
+            try:
+                await ghost
+            except aio.CancelledError:
+                pass
+            g.release(owner="A")
+            await aio.sleep(0)
+            self.assertTrue(live.done(), "the freed slot did not reach a live waiter")
+            g.release(owner="B")
+
+        run(main())

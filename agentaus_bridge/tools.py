@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import fnmatch
+import itertools
 import logging
 import os
 import re
@@ -40,6 +41,10 @@ from .request_log import rlog
 from .tokens import count_tokens
 
 log = logging.getLogger("agentaus-bridge")
+
+# One id per run_search call, so its excerpt reads share an owner at the gate and a
+# small search is not buried behind a large one's queue.
+_search_ids = itertools.count()
 
 
 Caller = Callable[[str], Awaitable[str]]
@@ -1192,6 +1197,7 @@ async def run_search(
     system prompt. Refusing instead would spend a whole tool round teaching the model
     something the bridge already knows.
     """
+    search_id = next(_search_ids)
     if (not path or not os.path.isabs(path)) and default_path:
         resolved = default_path if not path else os.path.join(default_path, path)
         log.info("search path %r resolved against the working directory -> %s",
@@ -1297,7 +1303,7 @@ async def run_search(
         )
         size = count_tokens(prompt)
         try:
-            async with hold("search chunk", "urgent"):
+            async with hold("search chunk", "urgent", owner=search_id):
                 if depth == 0:
                     began.append(time.monotonic())
                 answer = await call(prompt)
