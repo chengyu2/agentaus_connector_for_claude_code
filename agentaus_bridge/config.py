@@ -716,6 +716,12 @@ class Settings:
     agentaus_repeat_limit: int = field(
         default_factory=lambda: _int("AGENTAUS_REPEAT_LIMIT", 2)
     )
+    # A polling loop's older short results are stubbed to one line each once the same call
+    # has run this many times, so a long watch stops crowding the context window. 0 turns
+    # it off. See poll_compact.py.
+    agentaus_poll_compact: int = field(
+        default_factory=lambda: _int("AGENTAUS_POLL_COMPACT", 3)
+    )
 
     # --- Finishing the job (finish.py) -------------------------------------------------
     # Before a main-loop turn ends on prose: re-ask when a requested file does not exist,

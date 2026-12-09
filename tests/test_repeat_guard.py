@@ -153,11 +153,31 @@ class EndToEnd(_Loop):
                 settings.agentaus_self_review = buffered
                 stub = self.tool_stub(behave)
                 *blocks, stop = self.repeat_turn(stream)
-                # One call, then one per correction round - never the client's tool.
-                self.assertEqual(len(stub.calls), 1 + settings.agentaus_correction_rounds)
+                # One initial, one per correction round, one auto-continue re-ask, one final
+                # repeat that stops - never the client's tool.
+                self.assertEqual(len(stub.calls), 2 + settings.agentaus_correction_rounds)
                 self.assertFalse([b for b in blocks if b["type"] == "tool_use"])
                 self.assertIn("Stopped", "".join(b.get("text", "") for b in blocks))
                 self.assertEqual(stop, "end_turn")
+
+    def test_a_model_that_moves_on_after_the_auto_continue_is_forwarded(self):
+        def behave(payload):
+            told = "repeat_continue" in str(payload.get("messages"))
+            if told:
+                return {"tool_calls": [("Read", {"file_path": "/tmp/server.py"})]}
+            return {"tool_calls": [("Bash", GREP)]}
+
+        for stream, buffered in MODES:
+            with self.subTest(stream=stream, buffered=buffered):
+                settings.agentaus_self_review = buffered
+                stub = self.tool_stub(behave)
+                *blocks, stop = self.repeat_turn(stream)
+                # One initial, one per correction round, one auto-continue re-ask, then the
+                # model moves on with a different tool.
+                self.assertEqual(len(stub.calls), 2 + settings.agentaus_correction_rounds)
+                self.assertEqual([b.get("name") for b in blocks if b["type"] == "tool_use"],
+                                 ["Read"])
+                self.assertEqual(stop, "tool_use")
 
 
 class AgentausOnly(unittest.TestCase):

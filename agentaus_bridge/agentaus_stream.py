@@ -15,6 +15,7 @@ from . import batching
 from . import finish
 from . import gate
 from . import graph
+from . import poll_compact
 from . import repeat_guard
 from . import harmony
 from . import helper_calls
@@ -174,6 +175,9 @@ async def _unguarded_event_stream(
     # and an empty reply sent again unchanged.
     cut_off = False
     empty_retried = False
+    # The repeat guard's stop, re-asked once with a fresh instruction that names the
+    # dropped calls and says not to run them again (auto-continue). See the stop path.
+    repeat_retried = False
     # The tool_choice to put back after a stall re-ask that forced one. See below.
     forced_from = None
     # (answer, task): the answer's check, started beside the stall check. See below.
@@ -488,6 +492,25 @@ async def _unguarded_event_stream(
                 rlog(logging.WARNING, "repeat guard: dropped %d repeated tool call(s) - out of "
                      "rounds to correct them", dropped)
                 if not theirs and not mine:
+                    if not repeat_retried:
+                        # Auto-continue: hand the model a fresh instruction that names the
+                        # dropped calls and says not to run them again, then re-ask once.
+                        # If it repeats again, the stop below ends the turn.
+                        repeat_retried = True
+                        rlog(logging.WARNING, "repeat guard: re-asking once with a fresh "
+                             "instruction that names the dropped call(s)")
+                        dropped_names = ", ".join(
+                            f"{c.get('name')}({json.dumps(c.get('input'), sort_keys=True)[:120]})"
+                            for c in theirs) or "the repeated call"
+                        payload = _with_tool_results(
+                            payload,
+                            [{"id": "repeat_continue", "name": "_repeat_continue",
+                              "arguments": "{}"}],
+                            [f"Not run: repeated call. Do not run this again. "
+                             f"Continue the task with a different action. "
+                             f"Dropped: {dropped_names}"])
+                        pending = []
+                        continue
                     pending = [repeat_guard.STOP_TEXT]
                     finish_reason = "stop"
                     if not buffering:
