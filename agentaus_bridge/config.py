@@ -614,6 +614,15 @@ class Settings:
     agentaus_search_max_chunks: int = field(
         default_factory=lambda: _int("AGENTAUS_SEARCH_MAX_CHUNKS", 120)
     )
+    # Answer identifier lookups by word-boundary regex instead of model calls. A query
+    # that names an exact identifier - `dropped_names`, `HttpClient` - used to spend a
+    # query-expansion call, an outline call and several excerpt calls on what a regex
+    # finds in one pass. Measured on 10 real identifier queries: 9/10 right either way,
+    # 105 s on against 566 s off. It answers only when every name has a definition in the
+    # tree and is rare enough that a regex cannot be lying about coverage.
+    agentaus_search_literal_fast: bool = field(
+        default_factory=lambda: _bool("AGENTAUS_SEARCH_LITERAL_FAST", True)
+    )
     # Soft deadline for one search's excerpt reads, in seconds. The search keeps the
     # excerpts that already answered and reports the rest rather than losing everything
     # to the tool timeout. 0 turns the soft deadline off.

@@ -1055,3 +1055,194 @@ class TestPicksFloorReviewFindings(unittest.TestCase):
             chunks, aimed, _total = tools._collect_chunks(picks, [big], 2000, ["line_100"])
         self.assertFalse(aimed)
         self.assertGreater(len(chunks), len(sections))
+
+
+class TestLiteralFastPath(unittest.TestCase):
+    """agentaus_search_literal_fast answers identifier lookups without model calls."""
+
+    def test_an_exact_identifier_is_answered_without_any_model_call(self):
+        previous = settings.agentaus_search_literal_fast
+        settings.agentaus_search_literal_fast = True
+        try:
+            with _Tree({"a.py": "import os\n\ndropped_names = []\n"}) as tree:
+                call = responder()
+                out = run(tools.run_search(
+                    "where is dropped_names set", tree.path, None, call,
+                    default_path=tree.path))
+        finally:
+            settings.agentaus_search_literal_fast = previous
+
+        self.assertEqual(call.seen, [], "the fast path must not call the model")
+        self.assertIn("a.py", out)
+        self.assertIn("3  dropped_names = []", out)
+
+    def test_a_query_with_no_identifier_runs_the_normal_path(self):
+        previous = settings.agentaus_search_literal_fast
+        settings.agentaus_search_literal_fast = True
+        try:
+            with _Tree({"a.py": "x = 1\n"}) as tree:
+                call = responder(terms="concurrency", hit_on="a.py", answer="1: x = 1")
+                out = run(tools.run_search(
+                    "how does the bridge limit concurrency", tree.path, None, call,
+                    default_path=tree.path))
+        finally:
+            settings.agentaus_search_literal_fast = previous
+
+        self.assertTrue(call.seen, "no identifier means the model search must run")
+        self.assertIn("a.py", out)
+
+    def test_an_identifier_in_ten_files_falls_back(self):
+        previous = settings.agentaus_search_literal_fast
+        settings.agentaus_search_literal_fast = True
+        try:
+            files = {f"f{i}.py": f"shared_name = {i}\n" for i in range(10)}
+            with _Tree(files) as tree:
+                call = responder(terms="shared_name", hit_on="f0.py",
+                                 answer="1: shared_name = 0")
+                out = run(tools.run_search(
+                    "where is shared_name set", tree.path, None, call,
+                    default_path=tree.path))
+        finally:
+            settings.agentaus_search_literal_fast = previous
+
+        self.assertTrue(call.seen, "a common identifier must fall back to the model")
+        self.assertIn("f0.py", out)
+
+    def test_an_identifier_found_nowhere_falls_back(self):
+        previous = settings.agentaus_search_literal_fast
+        settings.agentaus_search_literal_fast = True
+        try:
+            with _Tree({"a.py": "x = 1\n"}) as tree:
+                call = responder(terms="zz_missing", hit_on="a.py", answer="1: x = 1")
+                out = run(tools.run_search(
+                    "where is zz_missing set", tree.path, None, call,
+                    default_path=tree.path))
+        finally:
+            settings.agentaus_search_literal_fast = previous
+
+        self.assertTrue(call.seen, "no match must fall back to the model search")
+        self.assertIn("a.py", out)
+
+    def test_setting_off_always_runs_the_model(self):
+        previous = settings.agentaus_search_literal_fast
+        settings.agentaus_search_literal_fast = False
+        try:
+            with _Tree({"a.py": "dropped_names = []\n"}) as tree:
+                call = responder(terms="dropped_names", hit_on="a.py",
+                                 answer="1: dropped_names = []")
+                out = run(tools.run_search(
+                    "where is dropped_names set", tree.path, None, call,
+                    default_path=tree.path))
+        finally:
+            settings.agentaus_search_literal_fast = previous
+
+        self.assertTrue(call.seen, "the fast path must be off by default")
+        self.assertIn("a.py", out)
+
+
+class TestLiteralIdentifiers(unittest.TestCase):
+    def test_identifier_like_tokens_are_found_in_order_without_duplicates(self):
+        self.assertEqual(
+            tools._literal_identifiers(
+                "check `_graph_main_loop` and dropped_names and HttpClient and "
+                "settings.agentaus_search_max_chunks and def run_search and runSearch"
+            ),
+            # A dotted name is searched by its last part, where the definition is.
+            ["_graph_main_loop", "dropped_names", "HttpClient",
+             "agentaus_search_max_chunks", "run_search", "runSearch"],
+        )
+
+    def test_a_plain_sentence_has_no_identifiers(self):
+        self.assertEqual(
+            tools._literal_identifiers("how does the bridge limit concurrency"), []
+        )
+
+
+class TestLiteralIdentifiersProse(unittest.TestCase):
+    def test_abbreviations_and_file_names_are_not_identifiers(self):
+        self.assertEqual(tools._literal_identifiers("how is concurrency capped, e.g. the gate"), [])
+        self.assertEqual(tools._literal_identifiers("_graph_main_loop gating in agentaus_stream.py"),
+                         ["_graph_main_loop"])
+        self.assertEqual(tools._literal_identifiers("default of settings.agentaus_search_max_chunks"),
+                         ["agentaus_search_max_chunks"])
+
+    def test_a_named_file_narrows_the_lookup(self):
+        files = ["/r/a/agentaus_stream.py", "/r/a/agentaus_turn.py"]
+        self.assertEqual(tools._named_files("x_y in agentaus_stream.py", files), ["/r/a/agentaus_stream.py"])
+        self.assertEqual(tools._named_files("x_y anywhere", files), [])
+
+
+class TestLiteralFastPathIsConservative(unittest.TestCase):
+    """Review findings: the fast path answers only when a regex is clearly the right tool."""
+
+    def setUp(self):
+        previous = settings.agentaus_search_literal_fast
+        settings.agentaus_search_literal_fast = True
+        self.addCleanup(setattr, settings, "agentaus_search_literal_fast", previous)
+
+    def _search(self, files: dict, query: str):
+        with _Tree(files) as tree:
+            call = responder(terms="x")
+            out = run(tools.run_search(query, tree.path, None, call, default_path=tree.path))
+            return out.replace(tree.path, "<root>"), call.seen
+
+    def test_acronyms_and_prose_are_not_identifiers(self):
+        for query in ("why did CI fail on the PR", "what is the URL for the API",
+                      "OK so where is the timeout", "is concurrency capped, e.g. by the gate"):
+            self.assertEqual(tools._literal_identifiers(query), [], query)
+
+    def test_a_brand_word_with_no_definition_falls_back(self):
+        out, seen = self._search({"README.md": "Mirror of the project hosted on GitHub.\n",
+                                  "src/client.py": "class RepoClient:\n    url = 'https://api.github.com'\n"},
+                                 "how does the app talk to GitHub")
+        self.assertTrue(seen, "a brand word was answered by regex")
+        self.assertNotIn("Exact matches", out)
+
+    def test_a_name_with_no_match_falls_back_rather_than_being_dropped(self):
+        out, seen = self._search({"a.py": "def enumerate_files_bounded():\n    pass\n"},
+                                 "where is missing_name called and where is enumerate_files_bounded")
+        self.assertTrue(seen)
+        self.assertNotIn("Exact matches", out)
+
+    def test_dotted_name_finds_the_definition(self):
+        out, seen = self._search({"pkg/tools.py": "async def run_search(q):\n    return q\n",
+                                  "tests/t.py": "from pkg import tools\ntools.run_search('x')\n"},
+                                 "where is tools.run_search defined")
+        self.assertEqual(seen, [])
+        self.assertIn("<root>/pkg/tools.py:1-", out)
+        self.assertLess(out.index("pkg/tools.py"), out.index("tests/t.py"))
+
+    def test_a_named_file_is_shown_first_not_searched_alone(self):
+        out, seen = self._search({"a.py": "foo_bar()\n", "z/defs.py": "def foo_bar():\n    pass\n"},
+                                 "where is foo_bar defined, it is called in a.py")
+        self.assertEqual(seen, [])
+        self.assertIn("z/defs.py", out)
+        self.assertIn("<root>/a.py", out)
+
+    def test_backticked_call_and_flag_forms_match(self):
+        self.assertEqual(tools._literal_identifiers("where is `run_search()` called"), ["run_search"])
+        out, seen = self._search({"cli.py": "DRY = '--dry-run'\nparser.add_argument('--dry-run')\n",
+                                  "defs.py": "def run_search():\n    pass\n"},
+                                 "where is `run_search()` defined")
+        self.assertEqual(seen, [])
+        self.assertIn("def run_search", out)
+
+    def test_a_tree_with_documents_falls_back(self):
+        out, seen = self._search({"notes.md": "SC_NFR_11 = 1\n", "tender.docx": "binary"},
+                                 "which documents address SC_NFR_11")
+        self.assertTrue(seen)
+
+    def test_a_truncated_walk_falls_back(self):
+        previous = settings.agentaus_search_max_files
+        settings.agentaus_search_max_files = 1
+        self.addCleanup(setattr, settings, "agentaus_search_max_files", previous)
+        out, seen = self._search({"a.py": "foo_bar()\n", "z/defs.py": "def foo_bar():\n    pass\n"},
+                                 "where is foo_bar defined")
+        self.assertTrue(seen)
+
+    def test_very_long_lines_are_shortened_not_fatal(self):
+        out, seen = self._search({"a.py": "def foo_bar():\n    pass\n",
+                                  "bundle.js": "x=" + "y" * 50000 + ";foo_bar();\n"},
+                                 "where is foo_bar used")
+        self.assertEqual(seen, [])
+        self.assertLess(len(out), 6000)
