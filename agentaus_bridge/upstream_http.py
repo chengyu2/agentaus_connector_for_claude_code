@@ -94,9 +94,37 @@ def _is_rate_limited(why: str) -> bool:
     return why.startswith("HTTP 429")
 
 
-async def _sleep_before_retry(attempt: int, why: str, attempt_s: float = 0.0) -> None:
+def retry_after_seconds(headers, now: float | None = None) -> float | None:
+    """The wait a `retry-after` header asks for, in seconds: delta-seconds or an HTTP date.
+    None when it is absent or unreadable."""
+    value = (headers.get("retry-after") or "").strip() if headers is not None else ""
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None:
+        return None
+    import time as _time
+    return max(0.0, when.timestamp() - (_time.time() if now is None else now))
+
+
+async def _sleep_before_retry(attempt: int, why: str, attempt_s: float = 0.0,
+                              at_least: float | None = None) -> float:
+    """Wait before attempt `attempt + 1`; returns the seconds waited. `at_least` is the
+    upstream's own `retry-after`, which a 429 then waits out instead of the bridge's cap."""
     delay = _retry_delay(attempt)
-    if _is_rate_limited(why):
+    if _is_rate_limited(why) and at_least is not None:
+        # The upstream said when its window reopens. Sooner is a wasted call against the
+        # same limit; a second of jitter spreads concurrent retries.
+        delay = at_least + random.uniform(0, 1.0)
+    elif _is_rate_limited(why):
         # A 429 (Agentaus or the Anthropic passthrough) waits at most
         # BRIDGE_RATE_LIMIT_MAX_DELAY - a real ceiling, jittered over its upper half so
         # concurrent retries spread out. The ceiling is floored at 1 s so a cap of 0
@@ -110,6 +138,7 @@ async def _sleep_before_retry(attempt: int, why: str, attempt_s: float = 0.0) ->
     # timeout, a refused connection in milliseconds - not for a flat guess.
     flight.note_wait(delay + max(0.0, attempt_s))
     await asyncio.sleep(delay)
+    return delay
 
 
 # Gateway timeouts are in _RETRYABLE_STATUS because a busy gateway often succeeds on a

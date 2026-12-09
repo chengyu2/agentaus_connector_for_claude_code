@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import time
 import os
 import sys
 import unittest
@@ -123,6 +124,8 @@ class _StatusUpstream(BaseHTTPRequestHandler):
         if STATE["calls"] <= STATE["fail_times"]:
             body = STATE["fail_body"].encode()
             self.send_response(STATE["fail_status"])
+            if STATE.get("retry_after") is not None:
+                self.send_header("retry-after", STATE["retry_after"])
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))
             self.end_headers()
@@ -168,7 +171,7 @@ class TestPassthroughRetryPolicy(unittest.TestCase):
 
     def setUp(self) -> None:
         STATE.update({"calls": 0, "fail_times": 0, "fail_status": 402,
-                      "fail_body": _BILLING_ERROR})
+                      "fail_body": _BILLING_ERROR, "retry_after": None})
         from agentaus_bridge.config import settings
 
         self._saved = (
@@ -225,6 +228,58 @@ class TestPassthroughRetryPolicy(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(STATE["calls"], 3, "a 502 gateway blip is worth the retries")
         self.assertEqual(response.json()["id"], "msg_stub")
+
+    def _limited(self, retry_after, fail_times=99):
+        from agentaus_bridge.config import settings
+        STATE.update({"fail_times": fail_times, "fail_status": 429, "retry_after": retry_after,
+                      "fail_body": '{"type":"error","error":{"type":"rate_limit_error"}}'})
+        saved = (settings.max_retries, settings.passthrough_429_retries,
+                 settings.passthrough_429_budget_seconds)
+        # As live: an unbounded retry count must not mean unbounded 429 retries.
+        settings.max_retries = 1_000_000
+        try:
+            started = time.monotonic()
+            response = self._post()
+            return response, time.monotonic() - started
+        finally:
+            (settings.max_retries, settings.passthrough_429_retries,
+             settings.passthrough_429_budget_seconds) = saved
+
+    def test_a_429_waits_what_retry_after_asks(self):
+        response, took = self._limited("1", fail_times=1)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(STATE["calls"], 2)
+        self.assertGreaterEqual(took, 1.0, "the retry came before the upstream's retry-after")
+
+    def test_a_429_goes_back_to_the_client_after_a_few_retries(self):
+        # Measured 8 Dec 2026: one request retried 67 times over 17 minutes.
+        response, _ = self._limited("0")
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(STATE["calls"], 6, "five retries, then the client's own backoff")
+        self.assertIn("rate_limit_error", response.text)
+
+    def test_a_retry_after_past_the_budget_is_not_waited_here(self):
+        response, took = self._limited("600")
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(STATE["calls"], 1)
+        self.assertLess(took, 5.0)
+
+    def test_retry_after_reads_seconds_and_dates(self):
+        from email.utils import formatdate
+        from agentaus_bridge.upstream_http import retry_after_seconds
+        self.assertEqual(retry_after_seconds({"retry-after": "30"}), 30.0)
+        self.assertIsNone(retry_after_seconds({}))
+        self.assertIsNone(retry_after_seconds({"retry-after": "soon"}))
+        now = 1_800_000_000.0
+        self.assertAlmostEqual(
+            retry_after_seconds({"retry-after": formatdate(now + 45, usegmt=True)}, now=now),
+            45.0, delta=1.0)
+
+    def test_the_live_defaults(self):
+        from agentaus_bridge.config import Settings
+        fresh = Settings()
+        self.assertEqual(fresh.passthrough_429_retries, 5)
+        self.assertEqual(fresh.passthrough_429_budget_seconds, 180.0)
 
     def test_the_402_exclusion_leaves_the_rest_of_the_policy_alone(self):
         from agentaus_bridge.upstream_http import _PASSTHROUGH_RETRYABLE_STATUS, _RETRYABLE_STATUS

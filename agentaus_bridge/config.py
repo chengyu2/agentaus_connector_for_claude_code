@@ -241,6 +241,17 @@ class Settings:
     rate_limit_max_delay_seconds: float = field(
         default_factory=lambda: _float("BRIDGE_RATE_LIMIT_MAX_DELAY", 20.0)
     )
+    # The Anthropic passthrough hands a 429 back to Claude Code - which has its own backoff -
+    # after this many retries, or once the waits would pass BRIDGE_PASSTHROUGH_429_BUDGET
+    # seconds. Its waits follow the upstream's `retry-after`. Measured 8 Dec 2026: one
+    # passthrough request was retried 67 times over 17 minutes, ~15 s apart, spending the
+    # Claude rate limit every other session shares.
+    passthrough_429_retries: int = field(
+        default_factory=lambda: _int("BRIDGE_PASSTHROUGH_429_RETRIES", 5)
+    )
+    passthrough_429_budget_seconds: float = field(
+        default_factory=lambda: _float("BRIDGE_PASSTHROUGH_429_BUDGET", 180.0)
+    )
 
     # --- Agentaus context window ---------------------------------------------------
     # Agentaus rejects anything over its window with:
