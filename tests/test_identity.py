@@ -4,8 +4,8 @@ Measured: with Agentaus's persona replaced by Claude Code's system prompt, asked
 you, and who made you?", Agentaus answered "I'm Claude, an AI assistant created by
 Anthropic". agentaus_bridge/identity.py puts the right answer first in every system prompt.
 
-These tests guard it: they fail if the line is removed, emptied, or stops reaching the
-model. The file and this test are owned by the repository owner (.github/CODEOWNERS).
+These tests guard them: they fail if the identity line or the comms guideline is removed,
+emptied, or stops reaching the model. The file and this test are owned by the repository owner (.github/CODEOWNERS).
 """
 
 from __future__ import annotations
@@ -41,6 +41,13 @@ class TheLineSaysWhoItIs(unittest.TestCase):
         self.assertIn("not Claude", identity.IDENTITY)
 
 
+class TheCommsGuidelineIsMandatory(unittest.TestCase):
+    def test_no_em_dash_in_email_or_text_drafts(self):
+        self.assertIn("em dash", identity.COMMS_GUIDELINES)
+        self.assertIn("email", identity.COMMS_GUIDELINES)
+        self.assertIn("text message", identity.COMMS_GUIDELINES)
+
+
 class EveryTurnStartsWithIt(unittest.TestCase):
     def test_a_main_turn(self):
         payload = anthropic_request_to_agentaus({
@@ -48,6 +55,12 @@ class EveryTurnStartsWithIt(unittest.TestCase):
             "messages": [{"role": "user", "content": QUESTION}]})
         self.assertTrue(system_of(payload).startswith(identity.IDENTITY))
         self.assertIn(CLAUDE_CODE_SYSTEM, system_of(payload), "Claude Code's prompt is kept")
+
+    def test_the_comms_guideline_rides_with_it(self):
+        payload = anthropic_request_to_agentaus({
+            "model": "agentaus", "system": CLAUDE_CODE_SYSTEM,
+            "messages": [{"role": "user", "content": QUESTION}]})
+        self.assertIn(identity.COMMS_GUIDELINES, system_of(payload))
 
     def test_a_turn_with_a_list_system_prompt(self):
         payload = anthropic_request_to_agentaus({
@@ -114,6 +127,8 @@ class ItReachesTheModel(unittest.TestCase):
         for payload in turns:
             self.assertTrue(system_of(payload).startswith(identity.IDENTITY),
                             "a turn reached Agentaus without the identity line first")
+            self.assertIn(identity.COMMS_GUIDELINES, system_of(payload),
+                          "a turn reached Agentaus without the comms guideline")
 
 
 if __name__ == "__main__":
