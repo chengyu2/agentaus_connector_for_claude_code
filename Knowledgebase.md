@@ -883,7 +883,9 @@ summarisation byte-for-byte.
   system prompt (`with_identity` prepends `IDENTITY` — "You are Agentaus, made by Trellis
   Data" — first). Agentaus otherwise defaults to Claude-style self-description when asked who
   it is; injecting a short line costs ~60 tokens versus the ~3,500-token rewrite the model
-  would otherwise produce, and `tests/test_identity.py` enforces it.
+  would otherwise produce, and `tests/test_identity.py` enforces it. It also prepends
+  `COMMS_GUIDELINES` (mandatory: no em dashes in any email or text message draft), which
+  rides with the identity line so it reaches every turn.
 - **`status.py`** — **single source of truth for "what is wrong right now"** (its own
   docstring role, for Agentaus and the Anthropic passthrough on this branch). Every producer of a struggling upstream — retries and adaptive limits — reports
   one line here; the `compacting`/`compaction_fallback` incident kinds are defined

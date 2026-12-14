@@ -21,19 +21,33 @@ from agentaus_bridge.translate import (  # noqa: E402
     anthropic_request_to_agentaus as _translate,
     estimate_request_tokens,
 )
-from agentaus_bridge.identity import IDENTITY  # noqa: E402
+from agentaus_bridge.identity import COMMS_GUIDELINES, IDENTITY, with_identity  # noqa: E402
+
+# Everything `with_identity` puts in front of the system prompt (the identity line and the
+# comms guidelines). Derived from the code, so a change to either touches no test here.
+PREAMBLE = with_identity("")
 
 
 def anthropic_request_to_agentaus(body: dict, **kwargs) -> dict:
-    """The translation with the identity line taken off the front of the system prompt.
+    """The translation with the identity preamble taken off the front of the system prompt.
     These tests are about how a conversation is translated; tests/test_identity.py guards
-    the identity line itself."""
+    the identity line and comms guidelines themselves."""
     out = _translate(body, **kwargs)
     messages = out["messages"]
-    if messages and messages[0]["role"] == "system" and messages[0]["content"].startswith(IDENTITY):
-        rest = messages[0]["content"][len(IDENTITY):].lstrip("\n")
+    if messages and messages[0]["role"] == "system" and messages[0]["content"].startswith(PREAMBLE):
+        rest = messages[0]["content"][len(PREAMBLE):].lstrip("\n")
         out["messages"] = ([{"role": "system", "content": rest}] if rest else []) + messages[1:]
     return out
+
+
+class TestIdentityPreamble(unittest.TestCase):
+    def test_every_request_carries_the_identity_and_comms_guideline(self):
+        """Even a request with no system prompt gets them, as the first system message."""
+        result = _translate({"messages": [{"role": "user", "content": "hi"}]})
+        first = result["messages"][0]
+        self.assertEqual(first["role"], "system")
+        self.assertTrue(first["content"].startswith(IDENTITY))
+        self.assertIn(COMMS_GUIDELINES, first["content"])
 
 
 def events(blob: bytes) -> list[dict]:
