@@ -417,22 +417,29 @@ move, not once per turn.
 - Merge step: partial summaries are **merged by the model** rather than concatenated
   (consecutive chunks overlap; concat repeats itself and reads as several disjoint records).
   The result is shrunk with up to 3 merges if it still exceeds budget.
-- The class keeps two **in-memory LRUs keyed by content hash**, each bounded by `_cache_size`
-  (64): `_chunk_cache` (the per-chunk summary cache) and `_timeout_mem` (typed
-  `OrderedDict[str, bool]`), which holds the head hashes whose summarisation blew the budget so
-  an immediate retry trims directly instead of re-entering the loop that just froze. Both are
-  process-lifetime only — they survive across turns in one bridge run but not a restart.
-- `compact(body, limit, reserve, keep_fraction=0.5, threshold=1.0, timeout_s=None)`:
-  - **Timeout / retry fast path:** when `timeout_s > 0`, the summarise run is wrapped in
-    `asyncio.wait_for(run, timeout=timeout_s)`; an `asyncio.TimeoutError` writes
-    `_timeout_mem[head_key] = True`, `move_to_end`s it, and evicts past `_cache_size` (LRU), and the
-    turn falls back to the trim/clip path instead of hanging to `BRIDGE_TURN_TIMEOUT` (900 s). A
-    finished run pops the flag. The bound exists because on a 1M-window session a cold compaction
-    of a ~250k-token head takes minutes (measured 4–7 minutes of serial merging) — capping it means
-    the turn still answers. The server passes `timeout_s=settings.agentaus_compact_timeout_s`, wired
-    from env key `AGENTAUS_COMPACT_TIMEOUT` (default `180.0`); 0 disables. The `_timeout_mem` flag is
-    in-memory (process-lifetime only), so the direct-trim fast path applies to an immediate retry in
-    the same bridge run.
+- **Chunk cache** (`_chunk_cache`, bounded LRU, `max(cache_size * 16, 256)` entries) keyed by
+  sha256 of each chunk's text, and `_chunk_running`, the chunks being summarised now. The render
+  of a head is prefix-stable (a longer head renders to the same text plus more), so most chunks
+  of a head that grew are chunks already done. Each chunk call is shielded: a caller cancelled
+  mid-wait leaves the chunk running and its result is kept. A failed run keeps every chunk it
+  finished, so the retry only redoes the rest.
+- **Head tasks** (`_head_running`): `_head_summary(head)` runs `summarise_head` as a task keyed by
+  the head's hash. A retry of the same turn, or the next turn with the same boundary, joins it
+  instead of starting a second run. All three structures are process-lifetime only.
+- `compact(body, limit, reserve, keep_fraction=0.5, threshold=1.0, chunk_tokens=None,
+  timeout_s=None, grace_s=None)`:
+  - **Bounded wait:** the turn waits for the head task with `asyncio.wait` (never
+    `wait_for`, which would cancel it). If the conversation still fits `limit` whole (past the
+    compaction point but not the window), it waits at most `grace_s` and then returns method
+    `"deferred"`: the turn goes uncompacted, losing nothing, while the summary finishes in the
+    background for the next turn. Over `limit`, it waits up to `timeout_s` and then trims. The
+    server passes `settings.agentaus_compact_timeout_s` (env `AGENTAUS_COMPACT_TIMEOUT`, default
+    `180.0`; 0 waits however long it takes) and `settings.agentaus_compact_grace_s` (env
+    `AGENTAUS_COMPACT_GRACE`, default `20.0`). Why (measured 14 Dec 2026): the wait used to be
+    unbounded and the summary died with the turn. A cold compaction of a 790k-token session
+    needed far more calls than fit in `BRIDGE_TURN_TIMEOUT` (900 s), one 6k-token chunk took
+    ~200 s for its two passes under load, and 17 of 17 runs over two days were cancelled at
+    ~900 s with every finished chunk discarded, so each retry started again from nothing.
   - `budget = limit - reserve - overhead`; `trigger = limit * threshold` (compaction happens
     *before* the window fills — the server passes `settings.compact_fraction(limit)`, i.e.
     `AGENTAUS_COMPACT_AT` (tokens, in `config.py`) as a fraction of the window; waiting for the hard limit
@@ -1073,11 +1080,11 @@ abysmal raw base test-half scores to within ~0.03–0.16 of Opus, at ~2–4× wa
 - Streamed vs buffered 524s: 7/38 vs 76/109 (streams far better).
 - Token relationship to Agentaus: additive ~2,415 tokens overhead, slope ≈ 1.
 - Compaction without the stable-prefix cache: 173 s per turn (cache makes it once per
-  boundary move) — still true, but now **bounded**: `AGENTAUS_COMPACT_TIMEOUT` (env key for
-  `agentaus_compact_timeout_s`, default `180.0`) wraps the summarise run in
-  `asyncio.wait_for(..., timeout_s)` (compact.py:674–682), so a cold compaction that would
-  exceed it falls back to the trim/clip path via `_timeout_mem` (an immediate retry of a
-  timed-out head trims directly) instead of hanging to `BRIDGE_TURN_TIMEOUT` (default `900.0`).
+  boundary move). A cold compaction of a 790k-token session never finished at all: 17 of 17
+  runs (12-14 Dec 2026) were cancelled at the 900 s turn limit, each discarding its finished
+  chunks. Now bounded: the turn waits `AGENTAUS_COMPACT_GRACE` (20 s) when the conversation
+  still fits whole, else `AGENTAUS_COMPACT_TIMEOUT` (180 s) before trimming, and the summary
+  keeps running in the background, cached chunk by chunk (see §8).
 - Eight+ concurrent sessions → all-524 collapse (1,200 failed calls, two hours). These are
   surfaced by the status layer: `_note_status` in `throttle.py` feeds 429→`rate_limited`,
   402→`quota`, 401/403→`key_rejected` and resolves them on recovery, and the incidents appear

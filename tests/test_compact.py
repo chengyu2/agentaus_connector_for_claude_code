@@ -18,6 +18,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 import unittest
 from xml_style import setUpModule, tearDownModule  # noqa: E402,F401
 
@@ -598,6 +599,169 @@ class TestIncrementalCompaction(unittest.TestCase):
             (6, c._key(head[:6]), "long"),
         ]
         self.assertEqual(c._find_prefix(head), (6, "long"))
+
+
+class TestBoundedWait(unittest.TestCase):
+    """A summary slower than a turn can wait must neither hold the turn nor be thrown away.
+
+    The regression this guards (14 Dec 2026): a cold compaction of a 790k-token session
+    needed far more summariser calls than fit in the 900 s turn limit. The turn was ended,
+    the compaction was cancelled with it and every chunk it had finished was discarded, so
+    the retry started from nothing - 17 of 17 runs over two days, each a 15-minute hang.
+    """
+
+    @staticmethod
+    async def _settle(c: ConversationCompactor) -> None:
+        for _ in range(500):
+            if not c._head_running and not c._chunk_running:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("background compaction never finished")
+
+    def test_a_slow_summary_does_not_hold_a_turn_that_still_fits(self):
+        from agentaus_bridge.translate import estimate_request_tokens
+
+        async def scenario():
+            release = asyncio.Event()
+            calls: list[str] = []
+
+            async def slow(text: str) -> str:
+                calls.append(text)
+                await release.wait()
+                return "SUMMARY of the head"
+
+            c = ConversationCompactor(slow, verify=False)
+            body = {"messages": convo(40), "system": "s"}
+            # Past the compaction point (threshold 0.5) but inside the window.
+            limit = int(estimate_request_tokens(body) * 1.6)
+
+            started = time.monotonic()
+            plan = await c.compact(body, limit=limit, reserve=100, threshold=0.5,
+                                   timeout_s=60, grace_s=0.05)
+            self.assertLess(time.monotonic() - started, 5, "the turn waited on the summary")
+            self.assertEqual(plan["method"], "deferred")
+            self.assertEqual(plan["messages"], body["messages"],
+                             "a deferred turn goes uncompacted, losing nothing")
+
+            release.set()
+            await self._settle(c)
+            made = len(calls)
+            self.assertGreater(made, 0)
+
+            again = await c.compact(body, limit=limit, reserve=100, threshold=0.5,
+                                    timeout_s=60, grace_s=0.05)
+            self.assertEqual(again["method"], "summarised",
+                             "the summary finished in the background should serve the next turn")
+            self.assertEqual(len(calls), made, "the finished summary was made twice")
+
+        run(scenario())
+
+    def test_over_the_window_the_turn_trims_after_the_timeout(self):
+        async def scenario():
+            release = asyncio.Event()
+            calls: list[str] = []
+
+            async def slow(text: str) -> str:
+                calls.append(text)
+                await release.wait()
+                return "SUMMARY of the head"
+
+            c = ConversationCompactor(slow, verify=False)
+            body = {"messages": convo(40), "system": "sys"}
+
+            started = time.monotonic()
+            plan = await c.compact(body, limit=3000, reserve=100, timeout_s=0.1, grace_s=0.01)
+            self.assertLess(time.monotonic() - started, 5)
+            self.assertEqual(plan["method"], "trimmed",
+                             "over the window, the turn cannot go uncompacted")
+            self.assertEqual(plan["messages"][-1], body["messages"][-1])
+
+            release.set()
+            await self._settle(c)
+            made = len(calls)
+            again = await c.compact(body, limit=3000, reserve=100, timeout_s=0.1, grace_s=0.01)
+            self.assertEqual(again["method"], "summarised")
+            self.assertEqual(len(calls), made)
+
+        run(scenario())
+
+    def test_a_cancelled_turn_does_not_cancel_its_compaction(self):
+        """What BRIDGE_TURN_TIMEOUT or a client giving up does to the turn's task."""
+        async def scenario():
+            release = asyncio.Event()
+            calls: list[str] = []
+
+            async def slow(text: str) -> str:
+                calls.append(text)
+                await release.wait()
+                return "SUMMARY of the head"
+
+            c = ConversationCompactor(slow, verify=False)
+            body = {"messages": convo(40), "system": "sys"}
+            turn = asyncio.ensure_future(c.compact(body, limit=3000, reserve=100))
+            while not calls:
+                await asyncio.sleep(0.01)
+            turn.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await turn
+
+            release.set()
+            await self._settle(c)
+            made = len(calls)
+            again = await c.compact(body, limit=3000, reserve=100)
+            self.assertEqual(again["method"], "summarised")
+            self.assertEqual(len(calls), made, "the cancelled turn's work was thrown away")
+
+        run(scenario())
+
+    def test_a_retry_joins_the_summary_already_running(self):
+        async def scenario():
+            counter = _Counter(reply="short")
+            alone = ConversationCompactor(counter, verify=False)
+            body = {"messages": convo(300), "system": "sys"}
+            await alone.compact(body, limit=4000, reserve=100)
+            single = counter.calls
+
+            counter.calls = 0
+            shared = ConversationCompactor(counter, verify=False)
+            first, second = await asyncio.gather(
+                shared.compact(body, limit=4000, reserve=100),
+                shared.compact(body, limit=4000, reserve=100),
+            )
+            self.assertEqual(first["method"], "summarised")
+            self.assertEqual(second["method"], "summarised")
+            self.assertEqual(counter.calls, single, "a retry started a second compaction")
+
+        run(scenario())
+
+    def test_a_failed_run_keeps_the_chunks_it_finished(self):
+        async def scenario():
+            seen: list[str] = []
+            failing = {"on": True}
+
+            async def flaky(text: str) -> str:
+                seen.append(text)
+                if failing["on"] and "turn 150:" in text:
+                    raise RuntimeError("upstream refused")
+                return "short"
+
+            c = ConversationCompactor(flaky, verify=False)
+            body = {"messages": convo(300), "system": "sys"}
+            plan = await c.compact(body, limit=4000, reserve=100)
+            self.assertEqual(plan["method"], "trimmed")
+            await self._settle(c)
+            chunks = len(c._chunk_cache)
+            self.assertGreater(chunks, 1, "finished chunks were not kept")
+
+            failing["on"] = False
+            before = len(seen)
+            again = await c.compact(body, limit=4000, reserve=100)
+            self.assertEqual(again["method"], "summarised")
+            redone = len(seen) - before
+            self.assertLess(redone, chunks,
+                            "the retry re-summarised chunks the failed run had finished")
+
+        run(scenario())
 
 
 class TestPriorityGate(unittest.TestCase):

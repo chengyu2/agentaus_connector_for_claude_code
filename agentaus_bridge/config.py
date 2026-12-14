@@ -309,6 +309,20 @@ class Settings:
     agentaus_compact_block: int = field(
         default_factory=lambda: _int("AGENTAUS_COMPACT_BLOCK", 20)
     )
+    # The longest a turn waits for a compaction summary. The summary keeps running past
+    # it, cached chunk by chunk, and the next turn picks it up; this turn trims instead.
+    # Unbounded, a cold compaction of a long session outran the 900 s turn limit every
+    # time and was thrown away (measured 14 Dec 2026: 17 of 17 cancelled, a 6k-token chunk
+    # taking ~200 s for its two passes under load). 0 waits however long it takes.
+    agentaus_compact_timeout_s: float = field(
+        default_factory=lambda: _float("AGENTAUS_COMPACT_TIMEOUT", 180.0)
+    )
+    # While the conversation still fits the window whole - it is past the compaction
+    # point but not the window - the turn waits only this long for the summary and then
+    # goes on uncompacted. Long enough for a cached or incremental summary to land.
+    agentaus_compact_grace_s: float = field(
+        default_factory=lambda: _float("AGENTAUS_COMPACT_GRACE", 20.0)
+    )
     # Re-read the source after summarising to recover specifics the first pass missed.
     # Costs an extra call per chunk and is the largest single fidelity gain.
     agentaus_verify_summary: bool = field(

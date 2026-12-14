@@ -359,6 +359,17 @@ class ConversationCompactor:
         self._cache_size = cache_size
         self._verify = verify
         self._block = block
+        # Per-chunk summaries by content hash, and the chunks being summarised now. A cold
+        # head is many chunks; keeping each one as it lands is what lets a run that was cut
+        # short (a turn timeout, a client that gave up) resume instead of starting over.
+        # Measured 14 Dec 2026: 17 of 17 cold compactions of one 790k-token session were
+        # cancelled at the 900 s turn limit, each discarding every chunk it had finished.
+        self._chunk_cache: OrderedDict[str, str] = OrderedDict()
+        self._chunk_cache_size = max(cache_size * 16, 256)
+        self._chunk_running: dict[str, asyncio.Future] = {}
+        # Whole-head summaries in progress, so a retry or the next turn joins the run that
+        # is already going rather than starting a second one beside it.
+        self._head_running: dict[str, asyncio.Future] = {}
         self.hits = 0
         self.misses = 0
         self.calls = 0
@@ -401,6 +412,37 @@ class ConversationCompactor:
             half = limit // 2
             body = chunk[:half] + "\n[...]\n" + chunk[-half:]
         return "[Unsummarised excerpt - the summariser failed on this section]\n" + body
+
+    async def _chunk_summary(self, chunk: str, index: int, total: int) -> str:
+        """`_summarise_chunk`, cached by the chunk's text and shared while in flight.
+
+        The render of a head is prefix-stable - a longer head renders to the same text plus
+        more - so the chunks of a head that grew are mostly the chunks already done. The
+        in-flight call is shielded: a caller cancelled mid-wait leaves the chunk running, and
+        its result is kept for whoever asks next.
+        """
+        key = hashlib.sha256(chunk.encode()).hexdigest()
+        cached = self._chunk_cache.get(key)
+        if cached is not None:
+            self._chunk_cache.move_to_end(key)
+            return cached
+        running = self._chunk_running.get(key)
+        if running is None:
+            running = asyncio.ensure_future(self._summarise_chunk(chunk, index, total))
+            self._chunk_running[key] = running
+
+            def settled(task: asyncio.Future, key: str = key) -> None:
+                self._chunk_running.pop(key, None)
+                if task.cancelled() or task.exception() is not None:
+                    return
+                if task.result().strip():
+                    self._chunk_cache[key] = task.result()
+                    self._chunk_cache.move_to_end(key)
+                    while len(self._chunk_cache) > self._chunk_cache_size:
+                        self._chunk_cache.popitem(last=False)
+
+            running.add_done_callback(settled)
+        return await asyncio.shield(running)
 
     async def _summarise_chunk(self, chunk: str, index: int, total: int) -> str:
         label = f" (part {index} of {total})" if total > 1 else ""
@@ -499,7 +541,7 @@ class ConversationCompactor:
                 )
                 pieces = _chunk(delta_text, chunk_budget)
                 new_parts = await asyncio.gather(*[
-                    self._summarise_chunk(piece, i, len(pieces))
+                    self._chunk_summary(piece, i, len(pieces))
                     for i, piece in enumerate(pieces, 1)
                 ])
                 addition = "\n".join(s for s in new_parts if s.strip())
@@ -520,7 +562,7 @@ class ConversationCompactor:
         # Concurrent: a long history is many independent calls, and doing them in
         # sequence is the difference between seconds and minutes of visible latency.
         summaries = await asyncio.gather(*[
-            self._summarise_chunk(piece, i, len(pieces))
+            self._chunk_summary(piece, i, len(pieces))
             for i, piece in enumerate(pieces, 1)
         ])
         summaries = [s for s in summaries if s.strip()]
@@ -549,6 +591,26 @@ class ConversationCompactor:
         self._remember_prefix(head, summary)
         return summary
 
+    def _head_summary(self, head: list, chunk_budget: int) -> asyncio.Future:
+        """The summary of `head` as a task that outlives the turn that asked for it.
+
+        Joined, not duplicated, by any caller asking for the same head while it runs. Held
+        here until it settles, so a turn that stops waiting does not lose the work.
+        """
+        key = self._key(head)
+        running = self._head_running.get(key)
+        if running is None:
+            running = asyncio.ensure_future(self.summarise_head(head, chunk_budget=chunk_budget))
+            self._head_running[key] = running
+
+            def settled(task: asyncio.Future, key: str = key) -> None:
+                self._head_running.pop(key, None)
+                if not task.cancelled() and task.exception() is not None:
+                    log.info("background compaction failed: %s", task.exception())
+
+            running.add_done_callback(settled)
+        return running
+
     async def compact(
         self,
         body: dict,
@@ -558,6 +620,8 @@ class ConversationCompactor:
         keep_fraction: float = 0.5,
         threshold: float = 1.0,
         chunk_tokens: int | None = None,
+        timeout_s: float | None = None,
+        grace_s: float | None = None,
     ) -> dict:
         """Return a plan describing how to fit `body` into `limit`.
 
@@ -566,8 +630,15 @@ class ConversationCompactor:
         boundary runs with almost no headroom for the reply, and one large tool result
         tips it over into a failure the user sees.
 
+        `timeout_s` bounds how long the turn waits for the summary; the summary itself keeps
+        running and is cached for the next turn. While the conversation still fits `limit`
+        whole, the wait is `grace_s` at most and the turn goes on uncompacted ("deferred"):
+        compacting early is a choice, so a summary that is not ready yet must not hold the
+        turn. Over `limit`, the turn waits up to `timeout_s` and then trims. None or 0 waits
+        for the summary however long it takes.
+
         Keys: `messages`, `summary` (or None), `summarised`, `method`
-        ("none" | "summarised" | "trimmed").
+        ("none" | "summarised" | "deferred" | "trimmed").
         """
         messages = list(body.get("messages") or [])
         overhead = estimate_request_tokens(
@@ -591,10 +662,33 @@ class ConversationCompactor:
             return {"messages": tail, "summary": None, "summarised": 0, "method": "none"}
 
         summary = ""
+        fits = total(messages) <= limit
+        wait = timeout_s if timeout_s and timeout_s > 0 else None
+        if wait is not None and fits and grace_s is not None:
+            wait = max(min(wait, grace_s), 0.0)
+        task = self._head_summary(head, chunk_tokens or max(budget // 4, 1000))
         try:
-            summary = await self.summarise_head(
-                head, chunk_budget=chunk_tokens or max(budget // 4, 1000)
-            )
+            if wait is None:
+                summary = await asyncio.shield(task)
+            else:
+                # One turn of the loop first: a cached summary is ready on the task's first
+                # step, and must not be missed by a grace of zero.
+                await asyncio.sleep(0)
+                done, _ = await asyncio.wait({task}, timeout=wait)
+                if done:
+                    summary = task.result()
+                elif fits:
+                    log.warning(
+                        "compaction: the summary of %d message(s) is not ready after %.0fs; "
+                        "sending the conversation whole this turn (it fits the window) while "
+                        "the summary finishes in the background", len(head), wait)
+                    return {"messages": messages, "summary": None, "summarised": 0,
+                            "method": "deferred"}
+                else:
+                    log.warning(
+                        "compaction: the summary of %d message(s) is not ready after %.0fs "
+                        "and the conversation is over the window; trimming this turn while "
+                        "the summary finishes in the background", len(head), wait)
         except Exception as exc:  # fall back rather than fail the turn
             log.warning("summarisation failed (%s); falling back to trimming", exc)
 

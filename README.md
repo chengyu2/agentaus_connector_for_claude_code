@@ -607,6 +607,16 @@ Measured live on a ~360,000-token conversation:
 The first turn after a session outgrows the window is slow. There is no way
 around reading that much text once. Every turn after it is normal speed.
 
+**A turn never waits long for a summary.** On a very long session the cold summary takes
+longer than a turn may run: measured on a 790k-token session, about 190 summariser calls at
+~100 s each under load. Before, the turn waited, hit the 900 s turn limit, and the summary
+died with it, so every retry began again from nothing (17 of 17 runs over two days). Now
+the summary runs in the background and is cached chunk by chunk as it goes. While the
+conversation still fits the window whole, the turn waits at most `AGENTAUS_COMPACT_GRACE`
+(20 s) and then goes on uncompacted. Once it no longer fits, the turn waits at most
+`AGENTAUS_COMPACT_TIMEOUT` (180 s) and then trims the oldest turns. Either way the next
+turn picks up the finished summary.
+
 **The response starts before compaction does.** Compaction runs inside the streaming
 generator, not before it, so keepalive pings flow while it works. Getting this wrong is
 what made a plain "hello" on a large session look like a hang. The response had not

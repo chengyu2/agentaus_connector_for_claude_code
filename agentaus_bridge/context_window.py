@@ -143,6 +143,8 @@ async def _fit_to_window(
         keep_fraction=settings.agentaus_keep_fraction,
         threshold=threshold,
         chunk_tokens=settings.agentaus_summary_chunk_tokens,
+        timeout_s=settings.agentaus_compact_timeout_s,
+        grace_s=settings.agentaus_compact_grace_s,
     )
     if plan["method"] == "summarised":
         fitted = {**body, "messages": plan["messages"]}
@@ -164,6 +166,10 @@ async def _fit_to_window(
             target, plan["dropped"], estimated, estimate_request_tokens(fitted),
         )
         return _clipped_to(fitted, target, reserve)
+    if plan["method"] == "deferred":
+        rlog(logging.WARNING,
+             "compaction deferred: the summary is still being made; this turn goes "
+             "uncompacted (~%d tokens, under the %d-token target)", estimated, target)
     return _clipped_to(body, target, reserve)
 
 
