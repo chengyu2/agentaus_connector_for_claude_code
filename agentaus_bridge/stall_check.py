@@ -6,7 +6,7 @@ import hashlib
 from collections import OrderedDict
 
 from .augment import announces_a_step, awaiting_background, could_be_a_refusal, working_directory_of
-from .conversation_text import _last_user_text, _original_request
+from .conversation_text import _last_user_text, _original_request, is_summary_request
 from .translate import has_unseen
 
 
@@ -51,6 +51,10 @@ def _worth_checking(original: dict, answer: str, *, tools_offered: bool,
                     called_a_tool: bool) -> bool:
     """Whether a reply may be a refusal or a stall at all - the one gate in front of both
     the structural stall check and the judge, so the image exemption covers both."""
+    # A conversation summary (Claude Code's compaction) is prose by design: re-asking it
+    # forced a tool call and Claude Code got an empty summary (2026-12-14, 5b3cdbe8).
+    if is_summary_request(original):
+        return False
     # Started in the background and said so: the right reply, not a stall.
     return not awaiting_background(original) and could_be_a_refusal(
         answer, tools_offered=tools_offered, called_a_tool=called_a_tool,

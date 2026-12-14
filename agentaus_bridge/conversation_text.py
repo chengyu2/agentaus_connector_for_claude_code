@@ -71,6 +71,38 @@ def _user_texts(body: dict) -> list:
     return out
 
 
+# Claude Code's own "summarise this conversation" request (auto-compact and /compact).
+# Wording taken from the Claude Code 2.1.340 binary. The answer must be prose (the
+# summary itself): a re-ask that forces a tool call returns no text, and Claude Code then
+# reports "automatic compaction failed: summarization produced empty response".
+_SUMMARY_SYSTEM_MARKERS = ("tasked with summarizing conversations",)
+_SUMMARY_USER_MARKERS = ("create a detailed summary of the",
+                         "critical: respond with text only")
+
+
+def _block_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content
+                         if isinstance(b, dict) and b.get("type") == "text")
+    return ""
+
+
+def is_summary_request(body: dict) -> bool:
+    """Whether this is Claude Code asking for a summary of the conversation (compaction),
+    which must be answered with text and never re-asked into a tool call."""
+    system = _block_text(body.get("system")).lower()
+    if any(m in system for m in _SUMMARY_SYSTEM_MARKERS):
+        return True
+    messages = body.get("messages") or []
+    last = messages[-1] if messages else {}
+    if last.get("role") != "user":
+        return False
+    text = _block_text(last.get("content")).lower()
+    return any(m in text for m in _SUMMARY_USER_MARKERS)
+
+
 def _last_user_text(body: dict) -> str:
     """The most recent thing the user actually said, as the request a pass judges against."""
     texts = _user_texts(body)

@@ -527,4 +527,9 @@ def _checks_apply(body: dict) -> bool:
     naming the session - and the answer's exact shape is the point. See
     AGENTAUS_REVIEW_TOOLLESS.
     """
+    # Claude Code's conversation summary (compaction) is its own request too: the summary
+    # is the answer, and no pass may rewrite it or re-ask it into a tool call.
+    from .conversation_text import is_summary_request
+    if is_summary_request(body):
+        return False
     return bool(body.get("tools")) or settings.agentaus_review_toolless
