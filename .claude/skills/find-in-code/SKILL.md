@@ -10,7 +10,7 @@ description: Locate something in a codebase or document tree - where a behaviour
 | Question shape | Tool |
 | --- | --- |
 | How something works, where a behaviour lives, why a value is set | **`agentaus_search`** — reads by meaning |
-| Being wrong would be expensive (before a refactor, tracing a cause) | **`agentaus_investigate`** — see the **`investigate`** skill |
+| Being wrong would be expensive (before a refactor, tracing a cause) | parallel passes by different methods — see the **`investigate`** skill |
 | An exact string you can already spell — a known function name, an error message | `Grep` |
 | A filename you know | `Glob` |
 | Anything outside this repository | `agentaus_web_search` — see the **`research`** skill |
