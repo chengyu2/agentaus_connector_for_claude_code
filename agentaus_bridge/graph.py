@@ -6,10 +6,11 @@ subagent prompts like "compute the required statistics" with no rules in them, a
 verifier told to "repeat the calculations as before", and no result ever passed from one
 agent to the next. Every fix aimed at the script it wrote was a rule it then had to follow.
 
-So the bridge supplies the graph instead (`graphs/solve.js`), and Agentaus only decides to
-run it. It is built on four principles, each from how this model behaves: many agents;
-one small, simple prompt per agent; many steps; and redundancy - a backup for every step
-that can fail, and every answer reached three independent ways before it is trusted.
+So the bridge supplies the graph instead (`graphs/dynamic.js`), and Agentaus only decides
+to run it. Planner agents decide the shape of the work in Markdown - how many subtasks, how
+hard each is, how many solvers it gets, how answers are merged and checked - and every
+agent works from a skill file (`graphs/skills/*.md`) the bridge passes in with the script.
+The script is only the runtime that carries the plan out.
 
 The substitution happens on the model's tool call, before Claude Code sees it: the
 script is replaced, and `args` carries the user's request and the working directory. A
@@ -41,7 +42,6 @@ log = logging.getLogger("agentaus-bridge")
 
 MARK = "[agentaus-graph]"
 _GRAPHS = Path(__file__).parent / "graphs"
-SCRIPT = (_GRAPHS / "solve.js").read_text()
 DYNAMIC_SCRIPT = (_GRAPHS / "dynamic.js").read_text()
 # Every role in the dynamic graph works from a skill file: scout, plan, review-plan, solve,
 # merge, check, assemble, fix. Passed in with the script, so no agent spends a call reading
@@ -49,24 +49,14 @@ DYNAMIC_SCRIPT = (_GRAPHS / "dynamic.js").read_text()
 SKILLS = {p.stem: p.read_text() for p in sorted((_GRAPHS / "skills").glob("*.md"))}
 
 
-def script_for() -> str:
-    return DYNAMIC_SCRIPT if settings.agentaus_graph_kind == "dynamic" else SCRIPT
+def total_ms() -> int:
+    """The graph's hard end (args.total_ms): AGENTAUS_GRAPH_TOTAL_S. The harness kills a run
+    at 7,200 s from the session's start."""
+    return int(max(60.0, settings.agentaus_graph_total_s) * 1000)
 
 
-def total_ms(started_at: float | None = None, now: float | None = None) -> int:
-    """The graph's hard end (args.total_ms): AGENTAUS_GRAPH_TOTAL_S, less the time the session
-    has already spent when its start is known. Measured (d12-d14): graphs started 10-95 s into
-    their session, and the harness kills a run at 7,200 s from the session's start."""
-    total = settings.agentaus_graph_total_s
-    if started_at:
-        total -= max(0.0, (time.time() if now is None else now) - started_at)
-    return int(max(60.0, total) * 1000)
-
-
-def expand(call: dict, task: str, cwd: str | None, started_at: float | None = None) -> dict:
-    """`call` with the graph in place of the script Agentaus wrote, or unchanged.
-
-    `started_at` is when the session began (time.time()), if the bridge saw it."""
+def expand(call: dict, task: str, cwd: str | None) -> dict:
+    """`call` with the graph in place of the script Agentaus wrote, or unchanged."""
     if call.get("name") != "Workflow":
         return call
     arguments = call.get("arguments")
@@ -79,10 +69,9 @@ def expand(call: dict, task: str, cwd: str | None, started_at: float | None = No
         arguments = {}
     if any(arguments.get(k) for k in ("name", "resumeFromRunId", "scriptPath")):
         return call
-    dynamic = settings.agentaus_graph_kind == "dynamic"
     expanded = {
         "description": arguments.get("description") or "Agentaus agent graph",
-        "script": script_for(),
+        "script": DYNAMIC_SCRIPT,
         "args": {"task": task, "cwd": cwd or "", "width": settings.agentaus_graph_width,
                  "scratch_root": scratch_root(),
                  # The graph waits a little longer than the bridge lets an agent run, so the
@@ -95,10 +84,10 @@ def expand(call: dict, task: str, cwd: str | None, started_at: float | None = No
                  # not fit inside 7,200 s.
                  "budget_ms": settings.agentaus_graph_budget_s * 1000,
                  # The hard end for the whole graph: it must return a result before this.
-                 "total_ms": total_ms(started_at),
+                 "total_ms": total_ms(),
                  # A writer's limit as the bridge enforces it, plus the same 120 s margin.
                  "writer_ms": (settings.agentaus_graph_writer_max_s + 120) * 1000,
-                 **({"skills": SKILLS, **prepare(cwd, task or "")} if dynamic else {})},
+                 "skills": SKILLS, **prepare(cwd, task or "")},
     }
     log.info("workflow: running the agent graph for a %d-char request", len(task or ""))
     return {**call, "arguments": json.dumps(expanded)}
@@ -611,7 +600,7 @@ def script_of(call: dict) -> str:
 
 def is_graph_script(script) -> bool:
     """Whether a Workflow script is the bridge's own graph."""
-    return isinstance(script, str) and bool(script) and script in (SCRIPT, DYNAMIC_SCRIPT)
+    return isinstance(script, str) and bool(script) and script == DYNAMIC_SCRIPT
 
 
 # The main loop's stand-in for the graph script in its own history. See server._without_graph_script.
@@ -712,22 +701,12 @@ def forget_runs() -> None:
     """Clear every session's record, and the record files this process wrote. For tests: it is
     module state."""
     _RUNS.clear()
-    _STARTED.clear()
     for path in list(_WRITTEN):
         try:
             os.remove(path)
         except OSError:
             pass
         _WRITTEN.discard(path)
-
-
-# When the bridge first saw each session's main loop (time.time()), for args.total_ms.
-_STARTED: "OrderedDict[str, float]" = OrderedDict()
-
-
-def session_started(body: dict) -> float | None:
-    key = run_key(body)
-    return _STARTED.get(key) if key else None
 
 
 def _texts_in(content) -> list:
@@ -758,10 +737,6 @@ def note_run(body: dict) -> dict | None:
     key = run_key(body)
     if not key or is_subagent_turn(body):
         return None
-    if key not in _STARTED:
-        _STARTED[key] = time.time()
-        while len(_STARTED) > _RUNS_LIMIT:
-            _STARTED.popitem(last=False)
     entry = _RUNS.get(key) or _restore(key)
     uses: dict = {}
     launched, reported = set(), set()
@@ -904,37 +879,10 @@ def trim_results(body: dict) -> tuple[dict, int]:
     return ({**body, "messages": messages}, cut) if cut else (body, 0)
 
 
-_CODE_PATH = re.compile(r"\b[\w./-]+\.(py|js|mjs|jsx|ts|tsx|r|sh|go|java|kt|rb|rs|c|h|cpp|cs|swift|php)\b", re.I)
-_CODE_WORK = re.compile(r"\b(implement|bugs?|fix|fixes|refactor|function|functions|feature|tests?)\b", re.I)
-
-
-def _has_code(cwd: str | None) -> bool:
-    if not cwd or not os.path.isdir(cwd):
-        return False
-    for root, dirs, files in os.walk(cwd):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
-        if root[len(cwd):].count(os.sep) > 1:
-            dirs[:] = []
-        if any(_CODE_PATH.search(f) for f in files):
-            return True
-    return False
-
-
 def suits(task: str, cwd: str | None) -> bool:
-    """Whether a task is one the graph does better than Agentaus's own workflow.
-
-    Measured: the graph took a spreadsheet analysis from 0.61 to 1.00 and a tender response
-    from 0.71 to 0.80, but on code it lost - ten functions in one file scored 0.30-0.50
-    through the graph and 0.80 through Agentaus's own script. So code work stays with the
-    model's own workflow unless AGENTAUS_GRAPH_FOR_CODE says otherwise.
-    """
-    # The dynamic graph plans the shape of each task, and code is where it gains most.
-    if settings.agentaus_graph_kind == "dynamic" or settings.agentaus_graph_for_code:
-        return True
-    text = task or ""
-    if _CODE_PATH.search(text):
-        return False
-    return not (_CODE_WORK.search(text) and _has_code(cwd))
+    """Whether a task is one the graph does better than Agentaus's own workflow: every task.
+    The dynamic graph plans the shape of each task, and code is where it gains most."""
+    return True
 
 
 # Roles that read the project but never write to it. A solver or merger that edited the real
@@ -1691,7 +1639,6 @@ EXACT = "[exact-command]"
 _EXACT_BLOCK = re.compile(
     r"^([ \t]*)" + re.escape(EXACT) + r"[ \t]*\n(?:[ \t]*\n)?([ \t]*)```(?:bash|sh)?[ \t]*\n(.*)\n[ \t]*```[ \t]*$",
     re.M | re.S)   # greedy: a section's own ``` fences sit inside its heredoc
-EXACT_OUTPUT_CHARS = 4000
 EXACT_HEAD_CHARS, EXACT_TAIL_CHARS = 1000, 3000
 
 

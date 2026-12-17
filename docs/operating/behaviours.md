@@ -106,8 +106,8 @@ is `_TOOL_BUDGET_BYTES` in `agentaus_bridge/augment.py`.
 On an Agentaus turn, the multi-agent `Workflow` script the model writes is replaced by an
 agent graph the bridge runs itself (`AGENTAUS_WORKFLOW_GRAPH`, on by default). Expect a
 long, expensive turn: measured runs started 12-53 agents and took 10-80 minutes.
-`AGENTAUS_GRAPH_KIND`, `AGENTAUS_GRAPH_WIDTH` and `AGENTAUS_GRAPH_FOR_CODE` tune it; see
-the [configuration reference](configuration.md). Claude Code's own
+`AGENTAUS_GRAPH_WIDTH` sets how many of its agents run at once; see the
+[configuration reference](configuration.md). Claude Code's own
 `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` caps how many workflow agents run at once, and
 driving ultracode from `claude -p` needs `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` so the
 headless run waits for the result. Why it works this way, and what it measured:

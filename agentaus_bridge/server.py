@@ -156,7 +156,7 @@ def _source_hash() -> str:
     was edited at 22:20, and the round's code was no commit - a score must name what ran."""
     import sys
     digest = hashlib.sha256()
-    for text in (graph.SCRIPT, graph.DYNAMIC_SCRIPT, *(graph.SKILLS[k] for k in sorted(graph.SKILLS))):
+    for text in (graph.DYNAMIC_SCRIPT, *(graph.SKILLS[k] for k in sorted(graph.SKILLS))):
         digest.update(text.encode())
     for name in sorted(n for n in sys.modules if n.startswith(__package__ or "agentaus_bridge")):
         path = getattr(sys.modules[name], "__file__", None)

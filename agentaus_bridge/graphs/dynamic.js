@@ -45,7 +45,7 @@ const DEADLINE_MS = Math.max(60000, Number((args && args.deadline_ms) || 840000)
 // The budget for solving, merging and checking, counted from when solving starts.
 const BUDGET_MS = Math.max(1000, Number((args && args.budget_ms) || 3600000))
 // The whole graph's clock, from when the script starts: args.total_ms is the hard end the
-// bridge sets (its own limit, minus the session's time already spent). At HARD the graph
+// bridge sets (AGENTAUS_GRAPH_TOTAL_S). At HARD the graph
 // stops starting model work and only the closing steps run - putting decided work in place,
 // the final check and a measured repair - each clipped; at END every wait stops and the
 // result is returned. Measured (d13 c1913): twelve subtasks were decided and checked, two
@@ -82,7 +82,7 @@ const LATE_SKIPS = new Set(['Solve', 'Merge', 'Check'])
 const CLOSING = new Set(['Assemble', 'Final check'])
 // The harness runs at most min(16, CPUs - 2) agents at once, and an agent the graph stopped
 // waiting for still counts there until it settles. Model agents leave room for exact commands.
-const HCAP = Math.max(4, Number((args && args.harness_cap) || 14))
+const HCAP = 14
 const HROOM = 3
 const timers = []
 function later(ms, fn) {

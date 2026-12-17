@@ -516,20 +516,6 @@ def _worth_refitting(body: dict, limit: int) -> bool:
     return estimate > limit * _REFIT_WORTH_TRYING_ABOVE
 
 
-def _degraded_upstream_message(tokens: int, limit: int) -> str:
-    """What to tell the user when a small request times out.
-
-    Naming the size is the point: it says plainly that this is not their conversation
-    being too long, so they do not go looking for something to compact.
-    """
-    return (
-        f"Agentaus timed out on a small request ({tokens:,} tokens, against a "
-        f"{limit:,}-token window), which means the service is slow or unavailable rather "
-        f"than your conversation being too long. Nothing here needs compacting. Try "
-        f"again shortly, or switch to a Claude model with /model in the meantime."
-    )
-
-
 def _is_too_slow(text: str) -> bool:
     """Whether an upstream failure means the prompt took too long, not that it was wrong.
 
