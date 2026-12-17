@@ -17,10 +17,24 @@ store on the same server, so the bridge keeps three kinds of dataset there and o
   a main loop, with the helper's description and session in its first lines.
 
 Everything here runs in the background. A request only schedules work (`observe`), and a Doc
-Hub outage only logs a warning. Sync is by hash, the way govbot's `doc_hub.rs` does it: Doc Hub
-cannot replace a file, so a changed one is deleted and uploaded again; a delete that fails waits
-in `pending_delete` for the next sync; a dataset deleted on the server is found again by name or
-made anew. Measured (17 Dec 2026): small files took 19-36 minutes from upload to `completed`
+Hub outage only logs a warning.
+
+A dataset is made once and then only ever updated, never deleted and rebuilt:
+
+- **Front-loaded.** The first ingest is the slow part, so the installer starts it (`prime`,
+  `agentaus-bridge doc-hub prime`): it finds or makes the datasets, records their ids in
+  `state.json` and uploads the code, and the server's polling (`resume`) picks the ingest up from
+  there. Every later run reuses the recorded ids.
+- **Updated by hash**, the way govbot's `doc_hub.rs` does it: only a new or changed file is
+  uploaded. Doc Hub cannot replace a file's content in place (PATCH takes only `external_id`),
+  so a changed file is uploaded as a new instance and its old instance is deleted only once the
+  new one has finished ingesting: the file stays searchable, in its old form, the whole time.
+  A file that is gone is deleted at once. A delete that fails waits in `pending_delete`.
+- **Found again, not rebuilt.** Each upload's `external_id` is `<path>#<12 hex of its hash>`,
+  so when the state is lost (a reinstall, another machine) the dataset is found by name and
+  each instance whose path and hash still match is adopted rather than uploaded again.
+
+Measured (17 Dec 2026): small files took 19-36 minutes from upload to `completed`
 (about 13 in `pending` before a batch picked them up, then `processing`), and the dataset's
 `stats`/`total_instances` stayed 0 throughout, so readiness is read from each instance's own
 `status`, never from the stats.
@@ -258,11 +272,12 @@ def state() -> State:
 
 def reset() -> None:
     """Forget everything in memory. For tests."""
-    global _state, _client, _hub, _loop
+    global _state, _client, _hub, _loop, _resumed
     _state = None
     _client = None
     _hub = None
     _loop = None
+    _resumed = False
     _last.clear()
     _seen_reports.clear()
     _watching.clear()
@@ -290,11 +305,27 @@ def dataset_name(kind: str, root: str) -> str:
     return f"bridge-{kind}-{slug(os.path.basename(root.rstrip(os.sep)))}-{sha256(root)[:8]}"
 
 
-def external_id(rel: str) -> str:
-    """The document's own id: its path, or a hash-led tail of a path past 255 characters."""
+HASH_TAG = 12
+
+
+def external_id(rel: str, digest: str = "") -> str:
+    """The document's own id: `<path>#<12 hex of its content hash>`, so a dataset found again
+    without its state can match each instance to a file (`parse_external_id`). A path too long
+    for that gets a hash-led tail, which is never matched."""
+    if digest and len(rel) + 1 + HASH_TAG <= 255:
+        return f"{rel}#{digest[:HASH_TAG]}"
     if len(rel) <= 255:
         return rel
     return f"{sha256(rel)[:16]}~{rel[-(255 - 17):]}"
+
+
+_TAGGED = re.compile(rf"^(.+)#([0-9a-f]{{{HASH_TAG}}})$")
+
+
+def parse_external_id(value: str | None) -> tuple[str, str]:
+    """(path, hash prefix) from an `external_id` this bridge wrote, or ("", "")."""
+    found = _TAGGED.match(value or "")
+    return (found.group(1), found.group(2)) if found else ("", "")
 
 
 def upload_name(rel: str, suffix: str) -> str:
@@ -333,16 +364,23 @@ def ingest_state(status: str | None) -> bool | None:
 
 
 def apply_statuses(ds: dict, statuses: dict) -> list:
-    """Record each instance's ingest status (`statuses`: instance id -> status). A failed one
-    leaves `files`, its instance joins `pending_delete`, and its hash goes to `failed_ingest`
-    so the same content is not uploaded again. Returns the ids dropped."""
+    """Record each instance's ingest status (`statuses`: instance id -> status). Once a new
+    copy has settled, the old copies it `replaces` join `pending_delete` - never before, so a
+    changed file stays searchable until its new form is. A failed one leaves `files`, its
+    instance joins `pending_delete`, and its hash goes to `failed_ingest` so the same content
+    is not uploaded again. Returns the ids dropped."""
     dropped = []
     for ext, rec in list(ds["files"].items()):
         instance = rec.get("instance")
         if instance not in statuses:
             continue
         rec["status"] = statuses[instance]
-        if ingest_state(rec["status"]) is False:
+        settled = ingest_state(rec["status"])
+        if settled is not None:
+            for old in rec.pop("replaces", None) or []:
+                if old and old not in ds["pending_delete"]:
+                    ds["pending_delete"].append(old)
+        if settled is False:
             dropped.append(ext)
             ds["files"].pop(ext, None)
             if instance not in ds["pending_delete"]:
@@ -359,6 +397,33 @@ def ready_count(ds: dict | None) -> int:
 def unsettled(ds: dict | None) -> int:
     return sum(1 for rec in ((ds or {}).get("files") or {}).values()
                if ingest_state(rec.get("status")) is None)
+
+
+def held_instances(ds: dict) -> set:
+    """Every instance the record accounts for: each file's copy and the old copies it is
+    replacing."""
+    held = set()
+    for rec in (ds.get("files") or {}).values():
+        if rec.get("instance"):
+            held.add(rec["instance"])
+        held.update(i for i in rec.get("replaces") or [] if i)
+    return held
+
+
+def adopt(ds: dict, docs: dict | None, iid: str, info: dict) -> bool:
+    """Take instance `iid`, which the record does not know, as the copy of a wanted file when
+    its `external_id` names that file and the start of its current hash. This is what reuses
+    a dataset found again after the state was lost, instead of uploading it all again."""
+    if not docs:
+        return False
+    rel, tag = parse_external_id(info.get("external_id"))
+    doc = docs.get(rel) if rel else None
+    if doc is None or rel in ds["files"] or not doc.digest.startswith(tag):
+        return False
+    if ingest_state(info.get("status")) is False:
+        return False
+    ds["files"][rel] = {"hash": doc.digest, "instance": iid, "status": info.get("status") or ""}
+    return True
 
 
 _NOTIFICATION = re.compile(r"<task-notification>(.*?)(?:</task-notification>|\Z)", re.S)
@@ -568,93 +633,132 @@ async def _resolve(h: Hub, st: State, name: str, ds: dict, description: str) -> 
     return found
 
 
-async def refresh(h: Hub, st: State, name: str, ds: dict, *, prune: bool) -> None:
-    """Read every instance's status into the record. With `prune`, an instance the record
-    does not know (an upload whose save was lost) is queued for deletion."""
+async def refresh(h: Hub, st: State, name: str, ds: dict, *, prune: bool,
+                  docs: dict | None = None) -> None:
+    """Read every instance's status into the record. An instance the record does not know is
+    adopted when it is a current copy of one of `docs` (`adopt`); otherwise, with `prune`, it
+    is queued for deletion (an upload whose save was lost, or a file since changed)."""
     statuses = await h.instances(ds["id"])
     failed = apply_statuses(ds, {iid: info["status"] for iid, info in statuses.items()})
     if failed:
         log.warning("doc hub: %d file(s) in %s failed to ingest (%s); skipped until they "
                     "change", len(failed), name, ", ".join(failed[:5]))
-    if prune:
-        known = {rec.get("instance") for rec in ds["files"].values()}
-        for iid in statuses:
-            if iid not in known and iid not in ds["pending_delete"]:
-                ds["pending_delete"].append(iid)
+    held = held_instances(ds)
+    adopted = 0
+    for iid, info in statuses.items():
+        if iid in held or iid in ds["pending_delete"]:
+            continue
+        if adopt(ds, docs, iid, info):
+            adopted += 1
+        elif prune:
+            ds["pending_delete"].append(iid)
+    if adopted:
+        log.info("doc hub: reused %d file(s) already in %s", adopted, name)
+
+
+async def flush_deletes(h: Hub, ds: dict, report: dict | None = None) -> None:
+    """Delete the instances queued in `pending_delete`; one that fails stays queued."""
+    still = []
+    for iid in ds["pending_delete"]:
+        try:
+            await h.delete_instance(ds["id"], iid)
+            if report is not None:
+                report["deleted"] += 1
+        except Exception as exc:  # noqa: BLE001 - kept for the next try
+            log.debug("doc hub: delete %s failed (%s)", iid, exc)
+            still.append(iid)
+    ds["pending_delete"] = still
 
 
 async def sync_dataset(h: Hub, name: str, kind: str, root: str, description: str,
                        docs: dict, *, prune: bool = True) -> dict:
-    """Bring dataset `name` in line with `docs` (`{external id: Doc}`). With `prune` false
-    nothing is deleted: the dataset only grows (reports). Returns counts."""
+    """Bring dataset `name` in line with `docs` (`{external id: Doc}`), as an update: the
+    recorded dataset is reused, only new and changed files are uploaded, and a changed file's
+    old copy is deleted only once its new copy has ingested. With `prune` false nothing is
+    deleted: the dataset only grows (reports). Returns counts."""
     st = state()
     ds = st.dataset(name, kind, root, h.base)
     report = {"uploaded": 0, "deleted": 0, "failed": 0, "pending_delete": 0}
     if not ds.get("id"):
         await _resolve(h, st, name, ds, description)
     try:
-        await refresh(h, st, name, ds, prune=prune)
+        await refresh(h, st, name, ds, prune=prune, docs=docs)
     except HubError as exc:
         if exc.status != 404:
             raise
         await _resolve(h, st, name, ds, description)
-        await refresh(h, st, name, ds, prune=prune)
+        await refresh(h, st, name, ds, prune=prune, docs=docs)
 
-    # Deletes an earlier sync could not do.
-    still = []
-    for iid in ds["pending_delete"]:
-        try:
-            await h.delete_instance(ds["id"], iid)
-            report["deleted"] += 1
-        except Exception as exc:  # noqa: BLE001 - kept for the next sync
-            log.debug("doc hub: delete %s failed (%s)", iid, exc)
-            still.append(iid)
-    ds["pending_delete"] = still
+    # Deletes an earlier sync could not do, and old copies whose replacement has ingested.
+    await flush_deletes(h, ds, report)
 
     # A failed ingest is forgotten once its content changed or it is gone.
     ds["failed_ingest"] = {ext: digest for ext, digest in ds["failed_ingest"].items()
                            if ext in docs and docs[ext].digest == digest}
     known = ds["files"] if prune else {k: v for k, v in ds["files"].items() if k in docs}
     uploads, deletes = plan(known, {ext: doc.digest for ext, doc in docs.items()})
+    # A file that is gone goes now. A changed one keeps its old copy until the new one is in.
     for ext, iid in deletes:
-        ds["files"].pop(ext, None)
-        if not iid:
+        if ext in docs:
             continue
-        try:
-            await h.delete_instance(ds["id"], iid)
-            report["deleted"] += 1
-        except Exception as exc:  # noqa: BLE001 - so the old copy is not left for ever
-            log.debug("doc hub: delete %s failed (%s)", iid, exc)
-            ds["pending_delete"].append(iid)
+        rec = ds["files"].pop(ext, None) or {}
+        for old in [iid, *(rec.get("replaces") or [])]:
+            if old and old not in ds["pending_delete"]:
+                ds["pending_delete"].append(old)
+    await flush_deletes(h, ds, report)
     st.save()
 
+    # Uploads run HTTP_CONCURRENCY at a time (the Hub's own slots bound every call too), and
+    # at most that many files are read into memory at once.
+    slots = asyncio.Semaphore(HTTP_CONCURRENCY)
+    halt = False
     since_save = 0
-    for ext in uploads:
+
+    async def upload_one(ext: str) -> None:
+        nonlocal halt, since_save
         doc = docs[ext]
         if ds["failed_ingest"].get(ext) == doc.digest:
-            continue
-        try:
-            data = await asyncio.to_thread(doc.load)
-            if data is None:
-                continue
-            iid = await h.upload(ds["id"], doc.filename, external_id(ext), data, doc.content_type)
-        except HubError as exc:
-            report["failed"] += 1
-            log.warning("doc hub: upload of %s to %s failed (%s)", ext, name, exc)
-            if exc.status in (401, 403, 404):
-                break  # the key or the dataset is wrong: the rest would fail the same way
-            continue
-        except Exception as exc:  # noqa: BLE001
-            report["failed"] += 1
-            log.warning("doc hub: upload of %s to %s failed (%s)", ext, name, exc)
-            continue
-        ds["files"][ext] = {"hash": doc.digest, "instance": iid, "status": "pending"}
+            return
+        async with slots:
+            if halt:
+                return
+            try:
+                data = await asyncio.to_thread(doc.load)
+                if data is None:
+                    # No longer uploadable (it changed into something the rules skip): its
+                    # old copy must not go on answering for it.
+                    gone = ds["files"].pop(ext, None) or {}
+                    for old in [gone.get("instance"), *(gone.get("replaces") or [])]:
+                        if old and old not in ds["pending_delete"]:
+                            ds["pending_delete"].append(old)
+                    return
+                iid = await h.upload(ds["id"], doc.filename, external_id(ext, doc.digest),
+                                     data, doc.content_type)
+            except HubError as exc:
+                report["failed"] += 1
+                log.warning("doc hub: upload of %s to %s failed (%s)", ext, name, exc)
+                if exc.status in (401, 403, 404):
+                    halt = True  # the key or the dataset is wrong: the rest would fail the same way
+                return
+            except Exception as exc:  # noqa: BLE001
+                report["failed"] += 1
+                log.warning("doc hub: upload of %s to %s failed (%s)", ext, name, exc)
+                return
+        before = ds["files"].get(ext) or {}
+        replaces = [i for i in [*(before.get("replaces") or []), before.get("instance")] if i]
+        record = {"hash": doc.digest, "instance": iid, "status": "pending"}
+        if replaces:
+            record["replaces"] = replaces
+        ds["files"][ext] = record
         ds["uploaded_at"] = time.time()
         report["uploaded"] += 1
         since_save += 1
         if since_save >= SAVE_EVERY:
             st.save()
             since_save = 0
+
+    await asyncio.gather(*(upload_one(ext) for ext in uploads))
+    await flush_deletes(h, ds, report)
     if report["uploaded"] or report["deleted"]:
         ds["generation"] = int(ds.get("generation") or 0) + 1
     ds["synced_at"] = time.time()
@@ -665,7 +769,9 @@ async def sync_dataset(h: Hub, name: str, kind: str, root: str, description: str
 
 async def watch(h: Hub, name: str) -> None:
     """Poll a dataset's ingest until every upload has finished or failed, or the ingest
-    timeout runs out; then refresh a code dataset's overview."""
+    timeout runs out, deleting each old copy as its replacement lands; then refresh a code
+    dataset's overview. It always reads the statuses at least once, so after a restart a
+    dataset uploaded long ago is seen to be ready."""
     if name in _watching:
         return
     _watching.add(name)
@@ -674,6 +780,12 @@ async def watch(h: Hub, name: str) -> None:
         limit = settings.agentaus_doc_hub_ingest_timeout_minutes * 60
         while True:
             ds = st.datasets.get(name) or {}
+            if not ds.get("id"):
+                return
+            async with _lock(name):
+                await refresh(h, st, name, ds, prune=False)
+                await flush_deletes(h, ds)
+                st.save()
             if not unsettled(ds):
                 break
             if time.time() - float(ds.get("uploaded_at") or 0) > limit:
@@ -681,9 +793,6 @@ async def watch(h: Hub, name: str) -> None:
                             "searching what is ready", unsettled(ds), name, limit / 60)
                 break
             await asyncio.sleep(POLL_SECONDS)
-            async with _lock(name):
-                await refresh(h, st, name, ds, prune=False)
-                st.save()
         ds = st.datasets.get(name) or {}
         log.info("doc hub: %s has %d file(s) ready, %d still ingesting", name,
                  ready_count(ds), unsettled(ds))
@@ -691,6 +800,20 @@ async def watch(h: Hub, name: str) -> None:
             await refresh_overview(name)
     finally:
         _watching.discard(name)
+
+
+async def resume() -> None:
+    """Once per server start: watch every dataset (on this server) whose state shows an
+    unfinished ingest, an old copy waiting on its replacement, or a queued delete - such as
+    the ones the installer primed - so each becomes searchable without waiting for its next
+    sync."""
+    h = hub()
+    for name, ds in list(state().datasets.items()):
+        if not isinstance(ds, dict) or not ds.get("id") or ds.get("base") != h.base:
+            continue
+        waiting = any(rec.get("replaces") for rec in (ds.get("files") or {}).values())
+        if unsettled(ds) or ds.get("pending_delete") or waiting:
+            _spawn(watch(h, name), f"ingest watch of {name}")
 
 
 # --- What gets synced -----------------------------------------------------------------
@@ -824,6 +947,7 @@ _last: dict = {}
 _seen_reports: set = set()
 _watching: set = set()
 _tasks: set = set()
+_resumed = False
 
 
 def _spawn(coro, what: str) -> None:
@@ -854,8 +978,11 @@ def observe(client: httpx.AsyncClient, body: dict, session: str | None = None) -
     if not enabled():
         return
     try:
-        global _client
+        global _client, _resumed
         _client = client
+        if not _resumed:
+            _resumed = True
+            _spawn(resume(), "resuming ingest watches")
         from .augment import is_subagent_turn, working_directory_of
         from . import graph
         cwd = working_directory_of(body)
@@ -885,38 +1012,139 @@ async def _root_for(cwd: str) -> tuple[str, bool]:
     return root, may_sync and resolved is not None
 
 
-async def sync_code(cwd: str) -> None:
+def _code_description(root: str) -> str:
+    return (f"Agentaus bridge: the code of {os.path.basename(root)}, line-numbered "
+            f"(synced automatically)")
+
+
+def _reports_description(root: str) -> str:
+    return f"Agentaus bridge: helper reports for {os.path.basename(root)}"
+
+
+PAGES_DESCRIPTION = "Agentaus bridge: web pages captured by sessions"
+
+
+async def sync_code(cwd: str, *, wait: bool = True) -> dict | None:
+    """Update the code dataset of the repository serving `cwd`; with `wait`, then follow its
+    ingest (`watch`). Returns the sync's counts, or None when this session may not sync it."""
     root, may_sync = await _root_for(cwd)
     if not may_sync:
-        return
+        return None
     docs = await asyncio.to_thread(code_docs, root, cwd)
     if not docs:  # git failed or nothing to index: never read as "everything was deleted"
-        return
+        return None
     h = hub()
     name = dataset_name("code", root)
     started = time.monotonic()
     async with _lock(name):
-        report = await sync_dataset(
-            h, name, "code", root,
-            f"Agentaus bridge: the code of {os.path.basename(root)}, line-numbered "
-            f"(synced automatically)", docs)
+        report = await sync_dataset(h, name, "code", root, _code_description(root), docs)
     log.info("doc hub: synced %s (%d file(s)) in %.0fs: %d uploaded, %d deleted, %d failed, "
              "%d delete(s) to retry", name, len(docs), time.monotonic() - started,
              report["uploaded"], report["deleted"], report["failed"], report["pending_delete"])
-    await watch(h, name)
+    if wait:
+        await watch(h, name)
+    return {**report, "files": len(docs), "dataset": name}
 
 
-async def sync_pages() -> None:
+async def sync_pages(*, wait: bool = True) -> dict | None:
     docs = await asyncio.to_thread(page_docs, pages_dir())
     if not docs:
-        return
+        return None
     h = hub()
     async with _lock(PAGES_DATASET):
         report = await sync_dataset(h, PAGES_DATASET, "pages", pages_dir(),
-                                    "Agentaus bridge: web pages captured by sessions", docs)
+                                    PAGES_DESCRIPTION, docs)
     log.info("doc hub: synced %s (%d page(s)): %d uploaded, %d deleted", PAGES_DATASET,
              len(docs), report["uploaded"], report["deleted"])
-    await watch(h, PAGES_DATASET)
+    if wait:
+        await watch(h, PAGES_DATASET)
+    return {**report, "files": len(docs), "dataset": PAGES_DATASET}
+
+
+# --- Front-loading at install ----------------------------------------------------------
+
+async def ensure_dataset(h: Hub, name: str, kind: str, root: str, description: str) -> str:
+    """The id of dataset `name`: the recorded one, else found on the server by name, else
+    made - and recorded in the state either way, for every later run to reuse."""
+    st = state()
+    async with _lock(name):
+        ds = st.dataset(name, kind, root, h.base)
+        if not ds.get("id"):
+            await _resolve(h, st, name, ds, description)
+        st.save()
+        return ds["id"]
+
+
+async def prime(paths: list, *, wait: bool = False) -> list:
+    """Front-load Doc Hub (the installer's step, `agentaus-bridge doc-hub prime`): make or
+    find the pages dataset and, for each folder in `paths`, its repository's code and reports
+    datasets, record their ids, and upload the code. The first ingest (20-40 minutes) then
+    runs on the server while nobody waits; the bridge's `resume` follows it. With `wait`, each
+    sync's ingest is watched in the background of this (server) process.
+
+    Returns one entry per dataset: `{dataset, kind, id, ...counts}` or `{path, error}`."""
+    if not (settings.agentaus_doc_hub and settings.agentaus_api_key):
+        return [{"error": "Doc Hub is off (AGENTAUS_DOC_HUB=false) or there is no API key"}]
+    h = hub()
+    out: list = []
+
+    async def entry(name: str, kind: str, root: str, description: str) -> dict:
+        try:
+            return {"dataset": name, "kind": kind, "root": root,
+                    "id": await ensure_dataset(h, name, kind, root, description)}
+        except Exception as exc:  # noqa: BLE001
+            return {"dataset": name, "kind": kind, "root": root, "error": str(exc)[:200]}
+
+    pages = await entry(PAGES_DATASET, "pages", pages_dir(), PAGES_DESCRIPTION)
+    if "id" in pages and os.path.isdir(pages_dir()):
+        try:
+            pages.update(await sync_pages(wait=False) or {})
+        except Exception as exc:  # noqa: BLE001
+            pages["error"] = str(exc)[:200]
+        if wait:
+            _spawn(watch(h, PAGES_DATASET), "ingest watch of the pages")
+    out.append(pages)
+
+    for path in paths:
+        cwd = os.path.realpath(os.path.expanduser(str(path)))
+        if not os.path.isdir(cwd):
+            out.append({"path": cwd, "error": "not a folder"})
+            continue
+        resolved = await asyncio.to_thread(resolve_root, cwd)
+        if not resolved:
+            out.append({"path": cwd, "error": "not inside a git repository"})
+            continue
+        root, may_sync = resolved
+        if not may_sync:  # a linked worktree: its main checkout is the one to prime
+            cwd = root
+        code = await entry(dataset_name("code", root), "code", root, _code_description(root))
+        if "id" in code:
+            try:
+                code.update(await sync_code(cwd, wait=False) or {})
+            except Exception as exc:  # noqa: BLE001
+                code["error"] = str(exc)[:200]
+            if wait:
+                _spawn(watch(h, code["dataset"]), f"ingest watch of {code['dataset']}")
+        out.append(code)
+        out.append(await entry(dataset_name("reports", root), "reports", root,
+                               _reports_description(root)))
+    return out
+
+
+def status() -> list:
+    """Every recorded dataset with its id and how much of it is searchable, from the state."""
+    rows = []
+    for name, ds in sorted(state().datasets.items()):
+        if not isinstance(ds, dict):
+            continue
+        rows.append({"dataset": name, "kind": ds.get("kind"), "id": ds.get("id"),
+                     "root": ds.get("root"), "ready": ready_count(ds),
+                     "ingesting": unsettled(ds),
+                     "replacing": sum(1 for r in (ds.get("files") or {}).values()
+                                      if r.get("replaces")),
+                     "pending_delete": len(ds.get("pending_delete") or []),
+                     "synced_at": ds.get("synced_at")})
+    return rows
 
 
 async def capture_report(cwd: str, session: str | None, description: str, task_id: str,
@@ -935,8 +1163,7 @@ async def capture_report(cwd: str, session: str | None, description: str, task_i
     known[ext] = Doc(digest, upload_name(ext, ".md"), lambda: text, "text/markdown")
     h = hub()
     async with _lock(name):
-        await sync_dataset(h, name, "reports", root,
-                           f"Agentaus bridge: helper reports for {os.path.basename(root)}",
+        await sync_dataset(h, name, "reports", root, _reports_description(root),
                            known, prune=False)
     log.info("doc hub: captured the report of %r (%d chars) in %s", description[:60],
              len(result), name)

@@ -124,7 +124,12 @@ From a clone, `./scripts/install.sh` runs the same installer in place. Either wa
 5. merges the `env` block into `~/.claude/settings.json` (or one project's
    `.claude/settings.local.json`), showing the diff and keeping a backup;
 6. optionally installs a background service (a launchd agent on macOS, a systemd user
-   service on Linux, a Task Scheduler task on Windows) and the `agentaus-bridge` command.
+   service on Linux, a Task Scheduler task on Windows) and the `agentaus-bridge` command;
+7. front-loads Agentaus Doc Hub: makes the datasets, records their ids and uploads the project
+   you started it from (if it is a git repository), so the one-time 20-40 minute ingest is
+   done by your first session. Later syncs only update what changed. `--doc-hub DIRS` picks
+   the projects, `--doc-hub none` skips them; `agentaus-bridge doc-hub prime DIR` adds one
+   later, and `agentaus-bridge doc-hub status` lists the datasets and their ids.
 
 | Component | What it adds | Without it |
 | --- | --- | --- |
@@ -153,13 +158,14 @@ curl -fsSL .../scripts/install.sh | AGENTAUS_API_KEY=sk-... bash -s -- --yes --p
 ```
 
 `--preset minimal|recommended|full`, `--with` / `--without` (comma-separated component
-names), `--settings user|none|<project dir>`, `--port`, `--no-check`, `--yes`, `--dry-run`.
+names), `--settings user|none|<project dir>`, `--doc-hub <dirs>|none`, `--port`, `--no-check`,
+`--yes`, `--dry-run`.
 Run `./scripts/install.sh --help` for the list. `AGENTAUS_BRIDGE_HOME` changes where a piped
 install goes, and `AGENTAUS_BRIDGE_REF` installs a branch or tag other than `main`.
 
 Afterwards, `agentaus-bridge` manages it: `status`, `doctor` (adds a live key check),
 `components` (add or remove components), `run`, `start` / `stop` / `restart`, `logs`,
-`update` and `uninstall` (removes the settings keys, service and command it added). The
+`doc-hub prime DIR` / `doc-hub status`, `update` and `uninstall` (removes the settings keys, service and command it added). The
 installer never removes system packages, because other software may use them.
 
 **By hand**, if you would rather see each piece:

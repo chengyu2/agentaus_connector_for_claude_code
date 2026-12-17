@@ -43,6 +43,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plain", action="store_true", help="plain numbered prompts instead of menus")
     p.add_argument("--no-system", action="store_true",
                    help="never run the system package manager; list what is missing instead")
+    p.add_argument("--doc-hub", metavar="DIRS",
+                   help="project folders to index in Agentaus Doc Hub now, comma-separated, or "
+                        "none (default: the folder the installer was started from, if it is a "
+                        "git repository)")
     p.add_argument("--components-only", action="store_true", help=argparse.SUPPRESS)
     return p
 
@@ -135,6 +139,7 @@ class Setup:
                 if key in self.keys:
                     step()
                     self.save()
+            self.doc_hub()
         elif "service" in self.state:
             self.restart_service()
         self.finish()
@@ -574,6 +579,67 @@ class Setup:
         line = ("fish_add_path ~/.local/bin" if shell == "fish"
                 else "export PATH=\"$HOME/.local/bin:$PATH\"")
         ui.command(f"echo '{line}' >> {rc}")
+
+    # --- Agentaus Doc Hub --------------------------------------------------------------
+
+    def _doc_hub_default(self) -> str:
+        """The folder the installer was started from, when it is a git repository other
+        than the bridge itself."""
+        start = os.environ.get("AGENTAUS_INSTALL_CWD") or ""
+        if not start or not os.path.isdir(start):
+            return ""
+        try:
+            done = subprocess.run(["git", "-C", start, "rev-parse", "--show-toplevel"],
+                                  capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        top = done.stdout.strip() if done.returncode == 0 else ""
+        if not top or Path(top).resolve() == self.root.resolve():
+            return ""
+        return start
+
+    def doc_hub(self) -> None:
+        """Front-load Doc Hub: its first ingest takes 20-40 minutes once, then a search takes
+        seconds. Starting it here - datasets made, ids recorded, code uploaded - means it is
+        ready by the first session, and every later sync only updates what changed."""
+        ui = self.ui
+        ui.step("Agentaus Doc Hub")
+        env = A.read_env(self.root / ".env")
+        if (env.get("AGENTAUS_DOC_HUB") or "").strip().lower() in ("0", "false", "no", "off"):
+            ui.info("Doc Hub is off in .env (AGENTAUS_DOC_HUB); skipped.")
+            return
+        if not env.get("AGENTAUS_API_KEY"):
+            ui.info("Skipped until there is an API key. Later: agentaus-bridge doc-hub prime DIR")
+            return
+        ui.info("Doc Hub indexes a project once (20-40 minutes on Agentaus's side), then answers "
+                "questions about it in seconds. Starting now means it is ready by your first "
+                "session; later changes are uploaded file by file, never rebuilt.")
+        choice = self.args.doc_hub
+        default = self._doc_hub_default()
+        if choice is None:
+            if ui.assume_yes:
+                choice = default
+            else:
+                choice = ui.text("Project folders to index now (comma-separated; blank for "
+                                 "none):", default=default)
+        if (choice or "").strip().lower() == "none":
+            choice = ""
+        base = os.environ.get("AGENTAUS_INSTALL_CWD") or os.getcwd()
+        paths = [os.path.abspath(os.path.join(base, os.path.expanduser(d)))
+                 for d in _split(choice or "")]
+        command = [str(A.venv_python(self.root)), "-m", "agentaus_bridge", "doc-hub", "prime",
+                   *paths]
+        if not paths:
+            ui.info("No project chosen: only the page-capture dataset is made now.")
+        code = self.runner.run(command, cwd=str(self.root))
+        if code == 0:
+            ui.ok("Doc Hub datasets recorded" + (f" and {len(paths)} project(s) uploading"
+                                                if paths else ""))
+            self.state["doc_hub"] = paths
+            self.save()
+        else:
+            ui.warn("Doc Hub priming did not finish; the bridge will index each project on its "
+                    "first session instead. Retry with: agentaus-bridge doc-hub prime DIR")
 
     # --- end ---------------------------------------------------------------------------
 

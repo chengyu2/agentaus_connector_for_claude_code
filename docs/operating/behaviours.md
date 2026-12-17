@@ -116,8 +116,14 @@ opted into ultracode gets the Workflow notes instead.
 
 ## The codebase is indexed in Agentaus Doc Hub, in the background
 
-The first Agentaus request that names a working directory starts a background sync of that
-repository into an Agentaus Doc Hub dataset (`AGENTAUS_DOC_HUB`, on by default). Every file
+The installer front-loads Agentaus Doc Hub for the projects you choose (`agentaus-bridge
+doc-hub prime DIR` does it later): the datasets are made once, their ids recorded in
+`~/.agentaus-bridge/doc-hub/state.json` and reused, and the code uploaded, so the one-time
+ingest is under way before the first session. For any other repository, the first Agentaus
+request that names a working directory starts a background sync of that repository into an
+Agentaus Doc Hub dataset (`AGENTAUS_DOC_HUB`, on by default). Each later sync is an update:
+only changed files go up, and a changed file's old copy is deleted only once its new copy has
+ingested, so a dataset is never deleted and rebuilt. Every file
 `git ls-files` names goes up as line-numbered text, so answers cite `path:line`. Secrets,
 binaries, files over `AGENTAUS_DOC_HUB_MAX_FILE_KB` and anything outside the session's read
 roots stay behind. The `.md` page captures in `~/.agentaus-bridge/doc-hub/pages/` go to

@@ -77,6 +77,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Verify the Agentaus credential and exit without starting the server",
     )
+    parser.add_argument(
+        "--doc-hub-prime",
+        nargs="*",
+        metavar="DIR",
+        help="Front-load Agentaus Doc Hub: make or find the datasets for these project folders "
+        "(and the page captures), record their ids and upload the code, then exit. Prints JSON",
+    )
+    parser.add_argument(
+        "--doc-hub-status",
+        action="store_true",
+        help="Print the recorded Doc Hub datasets, their ids and ingest progress as JSON, and exit",
+    )
     args = parser.parse_args(argv)
 
     env_path = Path(args.env_file)
@@ -133,6 +145,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check:
         return _check(settings)
+    if args.doc_hub_prime is not None or args.doc_hub_status:
+        return _doc_hub_command(args)
 
     import uvicorn
 
@@ -151,6 +165,22 @@ def main(argv: list[str] | None = None) -> int:
         timeout_keep_alive=75,
     )
     return 0
+
+
+def _doc_hub_command(args) -> int:
+    """`--doc-hub-prime` / `--doc-hub-status`, in this process (the server is not running, or
+    the caller chose this): JSON on stdout, progress in the log on stderr."""
+    import asyncio
+    import json
+
+    from . import doc_hub
+
+    if args.doc_hub_status:
+        print(json.dumps(doc_hub.status(), indent=1))
+        return 0
+    out = asyncio.run(doc_hub.prime(list(args.doc_hub_prime)))
+    print(json.dumps(out, indent=1))
+    return 1 if any("error" in entry for entry in out) else 0
 
 
 def _check(settings) -> int:

@@ -14,7 +14,7 @@ keeps three kinds of dataset there and offers one tool that searches them. The c
 
 | Dataset | What goes in | When |
 | --- | --- | --- |
-| `bridge-code-<repo>-<hash>` | Every file `git ls-files` names, as `.txt`: a first line naming its repo-relative path, then each line as `N\| text` | The first Agentaus request that names the working directory, then at most every `AGENTAUS_DOC_HUB_RESYNC_MINUTES` |
+| `bridge-code-<repo>-<hash>` | Every file `git ls-files` names, as `.txt`: a first line naming its repo-relative path, then each line as `N\| text` | At install, for the projects chosen (see "Front-loaded at install"); else the first Agentaus request that names the working directory. Then at most every `AGENTAUS_DOC_HUB_RESYNC_MINUTES` |
 | `bridge-pages` | The `.md` page captures under `<AGENTAUS_DOC_HUB_DIR>/pages/` (another agent writes them) | Same schedule |
 | `bridge-reports-<repo>-<hash>` | The `<result>` of each `<task-notification>` in a main loop's newest message, with the helper's description and session in its first lines | When it arrives, once per content hash |
 
@@ -31,22 +31,62 @@ A session inside a linked worktree, such as a helper's `.claude/worktrees/agent-
 its main checkout's dataset and starts no sync. Otherwise each helper's worktree would upload
 the whole repository again.
 
+## Front-loaded at install
+
+The first ingest is the slow part (20-40 minutes once); after it a search takes seconds. So the
+installer starts it, instead of the first session:
+
+- `scripts/install.sh` / `install.ps1` hand over to `agentaus-bridge setup`, whose last step
+  ("Agentaus Doc Hub") runs `agentaus-bridge doc-hub prime DIR ...`. The default project is
+  the folder the installer was started from, when it is a git repository; `--doc-hub DIRS`
+  or `--doc-hub none` choose. With no project it still makes the pages dataset.
+- `doc_hub.prime` finds or makes `bridge-pages` and, for each project, its code and reports
+  datasets, records every id in `state.json`, and uploads the code (four uploads at a time).
+  It does not wait for the ingest.
+- When the bridge is running, `doc-hub prime` asks it (`POST /doc-hub/prime`, JSON only and
+  refused with an `Origin` header), so one process owns the state, and the bridge follows the
+  ingest at once. Otherwise it runs in a process of its own (`python -m agentaus_bridge
+  --doc-hub-prime DIR ...`), and the bridge's `resume` follows the ingest when it starts: on
+  its first request it watches every dataset the state shows unfinished.
+- `agentaus-bridge doc-hub status` (or `GET /doc-hub/status`) lists every recorded dataset, its
+  id, and how many files are ready, ingesting, or being replaced.
+
+Run `agentaus-bridge doc-hub prime DIR` any time to front-load another project.
+
+## Updated, never deleted and rebuilt
+
+A dataset is made once. Every later run reuses its recorded id, and no code path deletes a
+dataset. Each sync is an update:
+
+- Only files whose SHA-256 changed are uploaded. Unchanged files cost nothing.
+- Doc Hub cannot replace a file's content in place (`PATCH` accepts only `external_id`). So a
+  changed file is uploaded as a new instance, and its old instance is recorded in `replaces`.
+  The old one is deleted only once the new one has finished ingesting, or failed. The file
+  stays searchable, in its old form, the whole time.
+- A file that is gone is deleted at once.
+- Each upload's `external_id` is `<path>#<12 hex of its hash>`. When the state is lost (a
+  reinstall that removed `~/.agentaus-bridge`, or another machine with the same path), the
+  dataset is found by name. Each instance whose path and hash still match a file is adopted,
+  not uploaded again. Only what changed goes up, and only instances matching nothing are
+  deleted.
+
 ## Sync by hash, never blocking a request
 
 `doc_hub.observe` runs at the start of every Agentaus request. It only schedules background
 tasks and returns at once. It never raises, and a Doc Hub outage only logs a warning. The
 sync follows govbot's `doc_hub.rs`:
 
-- Doc Hub has no replace. A changed file is deleted and uploaded again, so only files whose
-  SHA-256 changed cost anything.
+- Doc Hub has no replace. A changed file is uploaded again, and its old copy is deleted once
+  the new one has ingested (see above). So only files whose SHA-256 changed cost anything.
 - A delete that fails waits in `pending_delete` and is retried on the next sync.
 - A dataset deleted on the server is found again by name, or made anew.
-- An instance the state does not know about is deleted. It is an upload whose state save was
-  lost.
+- An instance the state does not know about is adopted when its `external_id` matches a
+  current file. Otherwise it is deleted: it is an upload whose state save was lost, or a file
+  since changed.
 - A file whose ingest failed is not uploaded again until its content changes.
 
 The state is `<AGENTAUS_DOC_HUB_DIR>/state.json`: per dataset, its id, its server, each file's
-`{hash, instance, status}`, `pending_delete`, a sync generation and the cached overview.
+`{hash, instance, status, replaces}`, `pending_delete`, a sync generation and the cached overview.
 Doc Hub REST calls share four slots.
 
 **Readiness comes from each instance's `status`, never from the stats.** Measured on
@@ -55,6 +95,8 @@ moved to `processing`. Three small probe files took 19, 35 and 36 minutes from u
 `completed`. Meanwhile `GET /datasets/{id}/stats` and the dataset's `total_instances` stayed
 at 0. So the bridge polls the instance list every two minutes until every upload has
 finished or failed, or `AGENTAUS_DOC_HUB_INGEST_TIMEOUT_MINUTES` (default 120) has passed.
+It always reads the statuses at least once, so after a restart a dataset uploaded hours ago is
+seen to be ready.
 
 ## The tool: `agentaus_doc_hub`
 

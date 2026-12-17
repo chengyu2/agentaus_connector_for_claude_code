@@ -150,6 +150,31 @@ async def healthz() -> JSONResponse:
     )
 
 
+@app.post("/doc-hub/prime")
+async def doc_hub_prime(request: Request) -> JSONResponse:
+    """Front-load Doc Hub for project folders (`agentaus-bridge doc-hub prime`, the installer's
+    step): datasets found or made, ids recorded, code uploaded; the ingest is then followed in
+    the background. JSON only and never from a web page (no `Origin`), because it uploads
+    local files: a browser cannot send this request without a preflight it would fail."""
+    if request.headers.get("origin") or "application/json" not in (
+            request.headers.get("content-type") or ""):
+        return JSONResponse({"error": "JSON from a local client only"}, status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "body is not JSON"}, status_code=400)
+    paths = [p for p in (body.get("paths") or []) if isinstance(p, str)] \
+        if isinstance(body, dict) else []
+    from . import doc_hub
+    return JSONResponse({"datasets": await doc_hub.prime(paths, wait=True)})
+
+
+@app.get("/doc-hub/status")
+async def doc_hub_status() -> JSONResponse:
+    from . import doc_hub
+    return JSONResponse({"datasets": doc_hub.status()})
+
+
 def _source_hash() -> str:
     """A hash of the code this process runs: the graph script and skills as graph.py loaded
     them, and the bridge's own modules. Measured (d13): the bridge started at 19:25, dynamic.js

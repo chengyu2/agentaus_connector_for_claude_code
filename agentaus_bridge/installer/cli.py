@@ -27,6 +27,9 @@ USAGE = """usage: agentaus-bridge <command> [options]
   stop         stop the background service
   restart      restart the background service
   logs         follow the bridge's log
+  doc-hub      index projects in Agentaus Doc Hub now, so they are searchable by the first
+               session (doc-hub prime [DIR ...]), or list the datasets and their ids
+               (doc-hub status)
   update       pull the latest version and reinstall its packages
   uninstall    remove the settings, service and command the installer added
 """
@@ -248,6 +251,71 @@ def _uninstall(rest: list[str]) -> int:
     return 0
 
 
+def _doc_hub(rest: list[str]) -> int:
+    """`doc-hub prime [DIR ...]` and `doc-hub status`. Through the running bridge when there
+    is one, so a single process owns the Doc Hub state; otherwise in a process of its own."""
+    import json
+    import urllib.request
+
+    sub = rest[0] if rest else "status"
+    if sub not in ("prime", "status"):
+        print("usage: agentaus-bridge doc-hub [prime [DIR ...] | status]", file=sys.stderr)
+        return 2
+    paths = [os.path.abspath(os.path.expanduser(p)) for p in rest[1:]] or [os.getcwd()]
+    port = _port()
+    if A.health(port):
+        url = f"http://127.0.0.1:{port}/doc-hub/{sub}"
+        if sub == "prime":
+            print(f"Asking the running bridge to index {', '.join(paths)} ...")
+            request = urllib.request.Request(
+                url, data=json.dumps({"paths": paths}).encode("utf-8"), method="POST",
+                headers={"Content-Type": "application/json"})
+        else:
+            request = urllib.request.Request(url)
+        try:
+            # Uploading a large repository takes minutes; the ingest after it is not waited on.
+            with urllib.request.urlopen(request, timeout=3600) as response:
+                rows = json.loads(response.read().decode("utf-8")).get("datasets") or []
+        except Exception as exc:  # noqa: BLE001
+            print(f"The bridge did not answer: {exc}", file=sys.stderr)
+            return 1
+    else:
+        flag = ["--doc-hub-prime", *paths] if sub == "prime" else ["--doc-hub-status"]
+        proc = subprocess.run([str(A.venv_python()), "-m", "agentaus_bridge", *flag],
+                              cwd=str(A.ROOT), stdout=subprocess.PIPE, text=True)
+        try:
+            rows = json.loads(proc.stdout or "[]")
+        except ValueError:
+            print(proc.stdout, file=sys.stderr)
+            return proc.returncode or 1
+    return _print_doc_hub(sub, rows)
+
+
+def _print_doc_hub(sub: str, rows: list) -> int:
+    if not rows:
+        print("No Doc Hub datasets recorded yet. Index one with: agentaus-bridge doc-hub prime DIR")
+        return 0
+    failed = False
+    for row in rows:
+        name = row.get("dataset") or row.get("path") or "?"
+        if row.get("error"):
+            failed = True
+            print(f"  x {name}: {row['error']}")
+            continue
+        if sub == "prime":
+            counts = (f"{row.get('files')} file(s), {row.get('uploaded', 0)} uploaded"
+                      if "files" in row else "ready to fill")
+            print(f"  + {name} ({row.get('kind')}) id {row.get('id')}: {counts}")
+        else:
+            print(f"  {name} ({row.get('kind')}) id {row.get('id')}: {row.get('ready')} ready, "
+                  f"{row.get('ingesting')} ingesting"
+                  + (f", {row['replacing']} being replaced" if row.get("replacing") else ""))
+    if sub == "prime" and not failed:
+        print("Recorded. The first ingest takes 20-40 minutes on Agentaus's side; the bridge "
+              "follows it, and every later sync only updates what changed.")
+    return 1 if failed else 0
+
+
 COMMANDS = {
     "setup": _setup,
     "components": _components,
@@ -258,6 +326,7 @@ COMMANDS = {
     "stop": _service_action("stop"),
     "restart": _service_action("restart"),
     "logs": _logs,
+    "doc-hub": _doc_hub,
     "update": _update,
     "uninstall": _uninstall,
 }

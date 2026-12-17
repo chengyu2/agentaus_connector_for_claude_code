@@ -353,6 +353,26 @@ class WholeRun(_Fixture):
         self.assertEqual(env[C.ENV_KEY], "core,settings")
         self.assertEqual(env["AGENTAUS_API_KEY"], "sk-test-key-1234")
 
+    def test_doc_hub_is_primed_for_the_chosen_projects(self):
+        project = self.home / "proj"
+        project.mkdir()
+        code, runner, out = self.setup("--preset", "minimal", "--settings", "none",
+                                       "--doc-hub", str(project))
+        self.assertEqual(code, 0)
+        primes = [l for l in runner.log if " doc-hub prime" in l]
+        self.assertEqual(len(primes), 1)
+        self.assertTrue(primes[0].endswith(f"doc-hub prime {project}"))
+        self.assertEqual(A.load_state(self.root)["doc_hub"], [str(project)])
+        self.assertIn("Doc Hub datasets recorded", out)
+
+    def test_doc_hub_none_still_makes_the_page_dataset_and_no_key_skips_it(self):
+        _, runner, _ = self.setup("--preset", "minimal", "--settings", "none", "--doc-hub", "none")
+        self.assertTrue(any(l.endswith(" doc-hub prime") for l in runner.log))
+        (self.root / ".env").write_text("AGENTAUS_DOC_HUB=false\nAGENTAUS_API_KEY=k\n")
+        _, runner, out = self.setup("--preset", "minimal", "--settings", "none")
+        self.assertFalse(any(" doc-hub prime" in l for l in runner.log))
+        self.assertIn("Doc Hub is off", out)
+
     def test_unknown_component_exits(self):
         with self.assertRaises(SystemExit):
             self.setup("--with", "teleport")

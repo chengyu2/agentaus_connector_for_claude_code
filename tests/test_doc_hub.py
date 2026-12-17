@@ -5,6 +5,7 @@ network: every Doc Hub and completion call goes to an httpx.MockTransport."""
 import asyncio
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -53,7 +54,9 @@ class FakeHub:
         if parts[2:] == ["instances"] and request.method == "POST":
             iid = self._id("in")
             content = request.content.decode("utf-8", "replace")
-            ds["instances"][iid] = {"status": "pending", "external_id": "", "body": content}
+            ext = re.search(r'name="external_id"\r\n\r\n(.*?)\r\n', content)
+            ds["instances"][iid] = {"status": "pending", "body": content,
+                                    "external_id": ext.group(1) if ext else ""}
             return httpx.Response(201, json={"id": iid, "status": "pending"})
         if len(parts) == 4 and request.method == "DELETE":
             if parts[3] in self.fail_delete:
@@ -111,36 +114,98 @@ class SyncPlan(Base):
         async def go():
             h = fake.hub()
             first = await doc_hub.sync_dataset(h, "bridge-code-x", "code", "/r", "d",
-                                               {"a.py": doc("one"), "b.py": doc("two")})
-            self.assertEqual(first["uploaded"], 2)
+                                               {"a.py": doc("one"), "b.py": doc("two"),
+                                                "c.py": doc("three")})
+            self.assertEqual(first["uploaded"], 3)
             ds = doc_hub.state().datasets["bridge-code-x"]
-            old_b = ds["files"]["b.py"]["instance"]
-            fake.fail_delete.add(old_b)
+            dsid = ds["id"]
+            old_c = ds["files"]["c.py"]["instance"]
+            fake.fail_delete.add(old_c)
             fake.calls.clear()
-            # b changed, a unchanged, c new: one delete (which fails), two uploads.
+            # a unchanged, b changed, c gone, d new: two uploads, one delete (which fails).
             second = await doc_hub.sync_dataset(h, "bridge-code-x", "code", "/r", "d",
                                                 {"a.py": doc("one"), "b.py": doc("TWO"),
-                                                 "c.py": doc("three")})
+                                                 "d.py": doc("four")})
             self.assertEqual(second["uploaded"], 2)
-            self.assertEqual(ds["pending_delete"], [old_b])
+            self.assertEqual(ds["pending_delete"], [old_c])
             self.assertEqual(sum(1 for m, _ in fake.calls if m == "POST"), 2)
+            self.assertFalse(any(m == "DELETE" and p.startswith("/datasets") and p.count("/") == 2
+                                 for m, p in fake.calls))          # never the dataset itself
+            self.assertEqual(ds["id"], dsid)                       # the same dataset, reused
             # Next sync: the delete is retried and succeeds; nothing is uploaded again.
             fake.fail_delete.clear()
             third = await doc_hub.sync_dataset(h, "bridge-code-x", "code", "/r", "d",
                                                {"a.py": doc("one"), "b.py": doc("TWO"),
-                                                "c.py": doc("three")})
+                                                "d.py": doc("four")})
             self.assertEqual((third["uploaded"], third["deleted"]), (0, 1))
             self.assertEqual(ds["pending_delete"], [])
             self.assertEqual(ds["generation"], 3)
-            # And a file that is gone is deleted.
-            fourth = await doc_hub.sync_dataset(h, "bridge-code-x", "code", "/r", "d",
-                                                {"a.py": doc("one")})
-            self.assertEqual(fourth["deleted"], 2)
-            self.assertEqual(sorted(ds["files"]), ["a.py"])
-            dsid = ds["id"]
-            self.assertEqual(len(fake.datasets[dsid]["instances"]), 1)
             await h.client.aclose()
         run(go())
+
+    def test_a_changed_file_keeps_its_old_copy_until_the_new_one_has_ingested(self):
+        fake = FakeHub()
+
+        async def go():
+            h = fake.hub()
+            await doc_hub.sync_dataset(h, "n", "code", "/r", "d", {"a.py": doc("one")})
+            ds = doc_hub.state().datasets["n"]
+            insts = fake.datasets[ds["id"]]["instances"]
+            old = ds["files"]["a.py"]["instance"]
+            insts[old]["status"] = "completed"
+            await doc_hub.sync_dataset(h, "n", "code", "/r", "d", {"a.py": doc("ONE")})
+            new = ds["files"]["a.py"]["instance"]
+            self.assertNotEqual(new, old)
+            self.assertIn(old, insts)                    # still searchable meanwhile
+            self.assertEqual(ds["files"]["a.py"]["replaces"], [old])
+            # A second change before the first ingested: both older copies wait on the newest.
+            await doc_hub.sync_dataset(h, "n", "code", "/r", "d", {"a.py": doc("ONE!")})
+            newest = ds["files"]["a.py"]["instance"]
+            self.assertEqual(sorted(ds["files"]["a.py"]["replaces"]), sorted([old, new]))
+            self.assertIn(old, insts)
+            self.assertIn(new, insts)
+            # The newest copy ingests: the watch deletes the old ones, and only them.
+            insts[newest]["status"] = "completed"
+            await doc_hub.watch(h, "n")
+            self.assertEqual(sorted(insts), [newest])
+            self.assertNotIn("replaces", ds["files"]["a.py"])
+            self.assertEqual(doc_hub.ready_count(ds), 1)
+            await h.client.aclose()
+        run(go())
+
+    def test_a_lost_state_reuses_the_dataset_instead_of_uploading_it_again(self):
+        fake = FakeHub()
+
+        async def go():
+            h = fake.hub()
+            docs = {"a.py": doc("one"), "b.py": doc("two")}
+            await doc_hub.sync_dataset(h, "n", "code", "/r", "d", docs)
+            dsid = doc_hub.state().datasets["n"]["id"]
+            for inst in fake.datasets[dsid]["instances"].values():
+                inst["status"] = "completed"
+            # A reinstall, or another machine: no state.json at all.
+            os.remove(os.path.join(settings.agentaus_doc_hub_dir, "state.json"))
+            doc_hub.reset()
+            fake.calls.clear()
+            report = await doc_hub.sync_dataset(h, "n", "code", "/r", "d",
+                                                {"a.py": doc("one"), "b.py": doc("TWO")})
+            ds = doc_hub.state().datasets["n"]
+            self.assertEqual(ds["id"], dsid)             # found by name, not made again
+            self.assertEqual(report["uploaded"], 1)      # only the file that changed
+            self.assertEqual(doc_hub.ready_count(ds), 1)
+            self.assertEqual(sum(1 for m, _ in fake.calls if m == "POST"), 1)
+            await h.client.aclose()
+        run(go())
+
+    def test_external_ids_carry_the_hash_and_parse_back(self):
+        digest = doc_hub.sha256("x")
+        tagged = doc_hub.external_id("src/a#b.py", digest)
+        self.assertEqual(tagged, f"src/a#b.py#{digest[:12]}")
+        self.assertEqual(doc_hub.parse_external_id(tagged), ("src/a#b.py", digest[:12]))
+        self.assertEqual(doc_hub.parse_external_id("src/a.py"), ("", ""))
+        long = "d/" * 130 + "x.py"
+        self.assertLessEqual(len(doc_hub.external_id(long, digest)), 255)
+        self.assertEqual(doc_hub.parse_external_id(doc_hub.external_id(long, digest)), ("", ""))
 
     def test_statuses_come_from_the_instances_and_a_failed_ingest_is_not_reuploaded(self):
         fake = FakeHub()
@@ -378,6 +443,108 @@ class Reports(Base):
             self.assertFalse(any(w.startswith("report capture") for w in spawned))
         finally:
             doc_hub._spawn = original
+
+
+class FrontLoading(Base):
+    """`prime`: the installer's step. It records the datasets' ids and starts the first
+    upload; `resume` then follows the ingest after the server starts."""
+
+    def repo(self):
+        root = os.path.join(self.tmp.name, "proj")
+        os.makedirs(root)
+        subprocess.run(["git", "init", "-q", root], check=True)
+        with open(os.path.join(root, "app.py"), "w") as fh:
+            fh.write("print('hi')\n")
+        subprocess.run(["git", "-C", root, "add", "app.py"], check=True)
+        return root
+
+    def test_prime_records_every_dataset_id_and_uploads_the_code(self):
+        fake = FakeHub()
+        root = self.repo()
+        settings.agentaus_search_roots = self.tmp.name
+
+        async def go():
+            h = fake.hub()
+            doc_hub.use_hub(h)
+            out = await doc_hub.prime([root])
+            again = await doc_hub.prime([root])
+            await h.client.aclose()
+            return out, again
+        out, again = run(go())
+        kinds = {e["kind"]: e for e in out}
+        self.assertEqual(set(kinds), {"pages", "code", "reports"})
+        self.assertTrue(all(e.get("id") for e in out), out)
+        self.assertEqual(kinds["code"]["uploaded"], 1)
+        st = doc_hub.state()
+        for e in out:
+            self.assertEqual(st.datasets[e["dataset"]]["id"], e["id"])
+        # A second prime reuses every id and uploads nothing.
+        self.assertEqual([e["id"] for e in again], [e["id"] for e in out])
+        self.assertEqual({e["kind"]: e.get("uploaded", 0) for e in again}["code"], 0)
+        self.assertEqual(len(fake.datasets), 3)
+        rows = {r["kind"]: r for r in doc_hub.status()}
+        self.assertEqual(rows["code"]["ingesting"], 1)
+
+    def test_prime_reports_a_folder_that_is_not_a_repository(self):
+        fake = FakeHub()
+
+        async def go():
+            doc_hub.use_hub(fake.hub())
+            return await doc_hub.prime([self.tmp.name, os.path.join(self.tmp.name, "nope")])
+        out = run(go())
+        self.assertEqual([e.get("error") for e in out[1:]],
+                         ["not inside a git repository", "not a folder"])
+
+    def test_resume_watches_what_was_left_ingesting(self):
+        fake = FakeHub()
+        watched = []
+
+        async def go():
+            h = fake.hub()
+            doc_hub.use_hub(h)
+            await doc_hub.sync_dataset(h, "n", "code", "/r", "d", {"a.py": doc("one")})
+            await doc_hub.sync_dataset(h, "m", "pages", "/p", "d", {"a.md": doc("x")})
+            ds = doc_hub.state().datasets["m"]
+            for inst in fake.datasets[ds["id"]]["instances"].values():
+                inst["status"] = "completed"
+            await doc_hub.refresh(h, doc_hub.state(), "m", ds, prune=False)
+            original = doc_hub._spawn
+            doc_hub._spawn = lambda coro, what: (watched.append(what), coro.close())
+            try:
+                await doc_hub.resume()
+            finally:
+                doc_hub._spawn = original
+            await h.client.aclose()
+        run(go())
+        self.assertEqual(watched, ["ingest watch of n"])
+
+
+class PrimeEndpoint(Base):
+    def test_only_json_from_a_local_client_reaches_prime(self):
+        from fastapi.testclient import TestClient
+        from agentaus_bridge import server
+        calls = []
+
+        async def fake_prime(paths, *, wait=False):
+            calls.append((paths, wait))
+            return [{"dataset": "bridge-pages", "kind": "pages", "id": "ds1"}]
+        original = doc_hub.prime
+        doc_hub.prime = fake_prime
+        try:
+            client = TestClient(server.app)
+            ok = client.post("/doc-hub/prime", json={"paths": ["/x"]})
+            self.assertEqual(ok.status_code, 200)
+            self.assertEqual(ok.json()["datasets"][0]["id"], "ds1")
+            self.assertEqual(calls, [(["/x"], True)])
+            page = client.post("/doc-hub/prime", json={"paths": ["/x"]},
+                               headers={"Origin": "https://evil.example"})
+            form = client.post("/doc-hub/prime", content='{"paths": ["/x"]}',
+                               headers={"Content-Type": "text/plain"})
+            self.assertEqual((page.status_code, form.status_code), (403, 403))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(client.get("/doc-hub/status").json(), {"datasets": []})
+        finally:
+            doc_hub.prime = original
 
 
 def _no_watch(original):
