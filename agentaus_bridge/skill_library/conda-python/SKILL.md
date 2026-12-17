@@ -1,6 +1,6 @@
 ---
 name: conda-python
-description: Use Miniforge conda as the default Python environment for all Python work in the Agentaus bridge and Claude Code. Trigger whenever a task needs Python (running scripts, installing packages, creating environments, Playwright/browser automation, data processing, ML work) or when the user mentions conda, environments, venvs, or "which python". Ensures the bridge's non-interactive shell finds conda (its PATH does not load shell profiles), creates or reuses conda envs instead of system Python or ad-hoc venvs, and keeps environments reproducible.
+description: Use Miniforge conda as the default Python environment for all Python work in the Agentaus bridge and Claude Code. Use when a task needs Python (running scripts, installing packages, creating environments, Playwright/browser automation, data processing, ML work) or when the user mentions conda, environments, venvs, or "which python". Ensures the bridge's non-interactive shell finds conda (its PATH does not load shell profiles), creates or reuses conda envs instead of system Python or ad-hoc venvs, and keeps environments reproducible.
 license: Apache-2.0
 metadata:
   adapted-for: agentaus
