@@ -1128,7 +1128,7 @@ below are what cut that:
 | A shorter prompt | `AGENTAUS_PROMPT_DIET` | The first request drops from about 13,500 tokens to 8,700: a short operating block replaces the long notes, long descriptions of non-core tools are capped (Bash, Edit, Write, Read, Agent, Skill and the like keep their full manuals, safety rules included), and the skill library listing and skill routing are left out. Turn any of them back on by name (`AGENTAUS_SKILL_LIBRARY=true` and so on) |
 | A lower temperature | `AGENTAUS_TEMPERATURE` | `0.2`: fewer calls per task, each a little faster. Empty sends none |
 | The planner beside the first call | `AGENTAUS_PLAN_ASYNC` | 23 s per turn that used to come first |
-| One-call grounding check, started beside the stall check | `AGENTAUS_GROUNDING_ONE_PASS`, `AGENTAUS_OVERLAP_CHECKS` | The check and its rewrite were two calls; the syntax fix no longer runs on printed command output, where it cost 11-38 s and could never succeed |
+| One-call grounding check, started beside the stall check | `AGENTAUS_OVERLAP_CHECKS` | The check and its rewrite were two calls; the syntax fix no longer runs on printed command output, where it cost 11-38 s and could never succeed |
 | A short wait after HTTP 429 | `BRIDGE_RATE_LIMIT_MAX_DELAY` | Agentaus limits each tenant's request rate. The outage backoff grew to about 256 s per attempt under it, and every timeout in the benchmark baseline came from that wait. A 429 now waits at most 20 s (between 10 and 20 s, jittered) |
 
 Some changes keep a turn from ending early or wrong, each at no cost unless it fires:

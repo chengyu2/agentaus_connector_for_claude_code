@@ -80,7 +80,7 @@ QUESTIONS = [
     {
         "q": "What stops a reply that claims something it has no basis for?",
         "files": {"agentaus_bridge/augment.py", "agentaus_bridge/helper_calls.py"},
-        "symbols": {"GROUNDING_INSTRUCTION", "_check_grounding", "grounding_verdict"},
+        "symbols": {"GROUNDING_ONE_PASS_INSTRUCTION", "_check_grounding", "grounding_revision"},
     },
 ]
 

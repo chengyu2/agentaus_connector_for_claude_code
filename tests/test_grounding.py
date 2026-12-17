@@ -21,8 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agentaus_bridge import persisted  # noqa: E402
 from agentaus_bridge.augment import (  # noqa: E402
-    GROUNDING_INSTRUCTION,
-    grounding_verdict,
+    GROUNDING_ONE_PASS_INSTRUCTION,
+    grounding_revision,
     worth_grounding_check,
     worth_reviewing_turn,
 )
@@ -66,23 +66,22 @@ class TestWhenGroundingRuns(unittest.TestCase):
 
 class TestReadingTheVerdict(unittest.TestCase):
     def test_grounded_means_no_change(self):
-        self.assertEqual(grounding_verdict("GROUNDED"), "")
-        self.assertEqual(grounding_verdict("  grounded  "), "")
+        self.assertEqual(grounding_revision("GROUNDED"), "")
+        self.assertEqual(grounding_revision("  grounded  "), "")
 
-    def test_gaps_are_returned(self):
-        gaps = grounding_verdict(
-            "GAPS\n- claims _notes.md enforces a label; never read it\n- cites a policy")
-        self.assertIn("_notes.md", gaps)
-        self.assertIn("cites a policy", gaps)
-        self.assertNotIn("GAPS", gaps)
+    def test_the_revised_answer_is_returned(self):
+        revised = grounding_revision(
+            "REVISED\nThe repo may contain _notes.md; I did not read it.")
+        self.assertIn("_notes.md", revised)
+        self.assertNotIn("REVISED", revised)
 
     def test_anything_unreadable_counts_as_grounded(self):
         """A check that cannot be read must not be allowed to rewrite an answer."""
         for reply in ("hmm maybe", "", None, "I think it's fine?"):
-            self.assertEqual(grounding_verdict(reply), "", repr(reply))
+            self.assertEqual(grounding_revision(reply), "", repr(reply))
 
     def test_the_prompt_shows_the_reviewer_what_ran(self):
-        prompt = GROUNDING_INSTRUCTION.format(
+        prompt = GROUNDING_ONE_PASS_INSTRUCTION.format(
             ledger="- Bash(find .) -> ok", answer="the repo's _notes.md enforces labels")
         self.assertIn("Bash(find .)", prompt)
         self.assertIn("never read", prompt.lower())

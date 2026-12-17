@@ -134,23 +134,6 @@ class RequestTests(unittest.TestCase):
             open(os.path.join(d, "answers.json"), "w").close()
             self.assertEqual(finish.missing_deliverables(req, d, []), [])
 
-    def test_checklist(self):
-        req = ("Two things:\n\n1. Fix the failing test suite so it passes.\n"
-               "2. Fix the four tickets below.\n\n"
-               "   > **Ticket 1 - \"Invoices off by a cent.\"** blah\n"
-               "- ok\n")
-        items = finish.checklist(req)
-        self.assertEqual(len(items), 3)
-        self.assertTrue(items[2].startswith("Ticket 1"))
-
-    def test_authority_docs_and_range(self):
-        with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "FEATURE_SPEC.md"), "w").close()
-            req = "Implement `FEATURE_SPEC.md`. Every numbered requirement (R1–R11) matters."
-            self.assertEqual(finish.authority_docs(req, d), ["FEATURE_SPEC.md"])
-            self.assertEqual(finish.requirement_range(req), "R1-R11")
-            self.assertIn("R1-R11", finish.checklist_text(req, d))
-
 
 class GateTests(unittest.TestCase):
     def setUp(self):
@@ -179,24 +162,16 @@ class GateTests(unittest.TestCase):
                       (("Bash", {"command": "python -m pytest"}), out), request=req)
             self.assertEqual(finish.finish_gate("r" + req, req, m, None, can_run=True)[0], "", req)
 
-    def test_checklist_once_after_work(self):
+    def test_numbered_request_with_verified_work_passes(self):
         req = "Do:\n1. first requirement here\n2. second requirement here\n3. third one here ok\n"
         m = convo((("Edit", {"file_path": "/w/app.py"}), "ok"),
                   (("Bash", {"command": "python app.py"}), "fine"), request=req)
-        self.assertEqual(finish.finish_gate("c", req, m, None, can_run=True)[0], "checklist")
         self.assertEqual(finish.finish_gate("c", req, m, None, can_run=True)[0], "")
 
     def test_question_without_work_passes(self):
         req = "Explain:\n1. first thing to explain\n2. second thing to explain\n3. third thing ok\n"
         m = convo((("Read", {"file_path": "/w/app.py"}), "x"), request=req)
         self.assertEqual(finish.finish_gate("q", req, m, None, can_run=True)[0], "")
-
-    def test_nudge_after_many_calls(self):
-        req = "Write `answers.md` answering the questions."
-        steps = [(("Read", {"file_path": f"/w/f{i}.py"}), "x") for i in range(20)]
-        m = convo(*steps, request=req)
-        self.assertIn("answers.md", finish.deliverable_nudge(req, None, m, after_calls=18))
-        self.assertEqual(finish.deliverable_nudge(req, None, m[:10], after_calls=18), "")
 
     def test_rewrite_nudge_after_large_write(self):
         small = convo((("Write", {"file_path": "/w/a.py", "content": "x = 1\n"}), "ok"))

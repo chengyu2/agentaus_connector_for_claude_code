@@ -297,12 +297,57 @@ class _FakeResponse:
         return self._payload
 
 
-class _ScriptedAgentaus:
+class _SSEResponse:
+    """A scripted completion served as the SSE stream `_agentaus_event_stream` reads."""
+
+    def __init__(self, reply: _FakeResponse):
+        self.status_code = reply.status_code
+        self._payload = reply.json()
+
+    async def aread(self) -> bytes:
+        return json.dumps(self._payload).encode()
+
+    async def aiter_lines(self):
+        choices = []
+        for i, choice in enumerate(self._payload.get("choices") or []):
+            message = choice.get("message") or {}
+            delta = {"content": message["content"]} if message.get("content") else {}
+            if message.get("tool_calls"):
+                delta["tool_calls"] = [{"index": k, **call}
+                                       for k, call in enumerate(message["tool_calls"])]
+            choices.append({"index": i, "delta": delta,
+                            "finish_reason": choice.get("finish_reason")})
+        chunk = {"choices": choices}
+        if self._payload.get("usage"):
+            chunk["usage"] = self._payload["usage"]
+        yield f"data: {json.dumps(chunk)}"
+        yield "data: [DONE]"
+
+
+class _SSEOpening:
+    def __init__(self, reply):
+        self._reply = reply
+
+    async def __aenter__(self) -> _SSEResponse:
+        return _SSEResponse(await self._reply)
+
+    async def __aexit__(self, *exc) -> bool:
+        return False
+
+
+class _Streams:
+    """The upstream is always streamed: `stream()` serves what the fake's `post` scripts."""
+
+    def stream(self, method, url, *, json=None, headers=None):  # noqa: A002
+        return _SSEOpening(self.post(url, json=json, headers=headers))
+
+
+class _ScriptedAgentaus(_Streams):
     """An upstream that calls agentaus_search once, then answers.
 
-    Only the buffered branch is scripted: `_agentaus_event_stream` takes the same path
-    for a non-streaming payload, and the tool round-trip is what is under test here,
-    not the SSE parsing (covered in test_translate.py).
+    Each reply is scripted as one JSON completion and served as a one-chunk stream: the
+    tool round-trip is what is under test here, not the SSE parsing (covered in
+    test_translate.py).
     """
 
     def __init__(self) -> None:
@@ -375,7 +420,7 @@ class TestTheInnerToolLoop(unittest.IsolatedAsyncioTestCase):
         from agentaus_bridge import server
         from agentaus_bridge.config import settings
 
-        class _ClientTool:
+        class _ClientTool(_Streams):
             bodies: list = []
 
             async def post(self, url, *, json=None, headers=None):  # noqa: A002
@@ -530,7 +575,7 @@ class TestReviewSitsOutOnToolAnswers(unittest.TestCase):
         self.assertTrue(self.worth({"messages": []}))
 
 
-class _ReviewCounting:
+class _ReviewCounting(_Streams):
     """An upstream that answers once and records every call it receives."""
 
     def __init__(self) -> None:
@@ -647,7 +692,7 @@ class TestGuidanceNeverDriftsFromTheWire(unittest.TestCase):
         self.assertIn("<tool_selection>", guidance_for({"tools": [{"name": "Grep"}]}))
 
 
-class _CountingTools:
+class _CountingTools(_Streams):
     """Upstream that keeps asking for the same bridge tool call."""
 
     def __init__(self, repeats: int = 3) -> None:
@@ -742,9 +787,9 @@ class TestRefusalClassification(unittest.TestCase):
     """
 
     def setUp(self):
-        from agentaus_bridge.augment import could_be_a_refusal, read_refusal_verdict
+        from agentaus_bridge.augment import could_be_a_refusal, read_turn_verdict
         self.gate = could_be_a_refusal
-        self.verdict = read_refusal_verdict
+        self.verdict = lambda reply: read_turn_verdict(reply) == "refusal"
 
     def test_a_turn_that_used_a_tool_is_not_refusing(self):
         self.assertFalse(self.gate("anything", tools_offered=True, called_a_tool=True))

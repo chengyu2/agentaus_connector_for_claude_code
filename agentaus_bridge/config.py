@@ -90,14 +90,6 @@ class Settings:
     system_prompt_overwrite: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SYSTEM_PROMPT_OVERWRITE", True)
     )
-    # Ask Agentaus to stream - for every call, whether or not the client asked for a stream:
-    # a buffered client turn is assembled from the upstream stream. Measured (d13/d14 slumps):
-    # buffered calls got 524 about 76 times in 109, streamed ones 7 in 38 over the same
-    # windows, and d12 streamed successes ran up to 263 s - so the stream is not one buffered
-    # chunk, whatever it once was.
-    upstream_stream: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_UPSTREAM_STREAM", True)
-    )
     # The longest an Agentaus stream may go without sending a byte, once its headers have
     # arrived, before the call is treated as a dead connection (a retryable read timeout) and
     # its slot freed. Streaming helpers were turned off once because a stalled stream held its
@@ -366,7 +358,7 @@ class Settings:
     # Enable it once the timeout below has been exercised under load.
     # On by default now that every Agentaus stream has an idle bound
     # (AGENTAUS_STREAM_IDLE_S): a silent socket is freed after 120 s instead of the read
-    # timeout, and buffered calls were the ones that drew 524s (see upstream_stream).
+    # timeout, and buffered calls were the ones that drew 524s.
     agentaus_stream_helpers: bool = field(
         default_factory=lambda: _bool("AGENTAUS_STREAM_HELPERS", True)
     )
@@ -760,23 +752,10 @@ class Settings:
 
     # --- Finishing the job (finish.py) -------------------------------------------------
     # Before a main-loop turn ends on prose: re-ask when a requested file does not exist,
-    # code was changed and nothing ran since, the last test run still failed, or - once -
-    # to check the work against the request's own enumerated items and named spec.
+    # code was changed and nothing ran since, or the last test run still failed.
     # Structural checks, so no model call to decide; one call only when one fires.
     agentaus_finish_gate: bool = field(
         default_factory=lambda: _bool("AGENTAUS_FINISH_GATE", True)
-    )
-    # The checklist re-ask is off by default: measured on three hard tasks already solved,
-    # it added 1.6-3.7 min each (2-5 more requests) and changed no score.
-    agentaus_finish_checklist: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_FINISH_CHECKLIST", False)
-    )
-    # After this many tool calls in a turn without writing a file the request asked for,
-    # the system prompt says to write it now. 0 turns it off - the default, because
-    # augment.write_now_note already says the same after WRITE_NOW_AFTER_CALLS calls, and
-    # two notes saying it would only add weight.
-    agentaus_deliverable_nudge_calls: int = field(
-        default_factory=lambda: _int("AGENTAUS_DELIVERABLE_NUDGE_CALLS", 0)
     )
     # Once the turn has written a large file, the system prompt asks for Edits to it
     # rather than whole-file rewrites (each one minutes of generation on Agentaus).
@@ -954,15 +933,10 @@ class Settings:
     agentaus_grounding_check: bool = field(
         default_factory=lambda: _bool("AGENTAUS_GROUNDING_CHECK", True)
     )
-    # Check and rewrite in one call: "GROUNDED", or "REVISED" and the reissued answer. False
-    # restores the two-call form (verdict, then a rewrite when it found gaps).
     # Start the answer's grounding check (or review) beside the stall/refusal check instead
     # of after it; cancelled when the verdict sends the turn back to the model.
     agentaus_overlap_checks: bool = field(
         default_factory=lambda: _bool("AGENTAUS_OVERLAP_CHECKS", True)
-    )
-    agentaus_grounding_one_pass: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_GROUNDING_ONE_PASS", True)
     )
     agentaus_self_review: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SELF_REVIEW", True)

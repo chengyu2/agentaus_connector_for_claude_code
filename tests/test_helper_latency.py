@@ -108,7 +108,7 @@ class TheFirstCallDoesNotWaitForThePlan(unittest.TestCase):
              "agentaus_grounding_check", "agentaus_syntax_check", "agentaus_search",
              "agentaus_web_search", "agentaus_inventory", "agentaus_zoom",
              "agentaus_plan_async", "agentaus_correction_rounds",
-             "agentaus_overlap_checks", "agentaus_grounding_one_pass",
+             "agentaus_overlap_checks",
              "agentaus_plan_wait_seconds", "agentaus_finish_gate")
 
     @classmethod
@@ -240,7 +240,6 @@ class TheGroundingCheckStartsBesideTheStallCheck(TheFirstCallDoesNotWaitForThePl
         super().setUp()
         settings.agentaus_thinking = False
         settings.agentaus_grounding_check = True
-        settings.agentaus_grounding_one_pass = True
         settings.agentaus_correction_rounds = 2
         MAIN_REPLY[0] = ("The bug was in f: it returned None. " * 15).strip()
 
@@ -380,15 +379,14 @@ class AGroundingRevisionThatLosesTheAnswer(unittest.TestCase):
     BODY = after_tool()
 
     def setUp(self):
-        self._saved = (settings.agentaus_grounding_one_pass, settings.agentaus_base_url,
-                       settings.agentaus_api_key, settings.agentaus_stream_helpers)
+        self._saved = (settings.agentaus_base_url, settings.agentaus_api_key,
+                       settings.agentaus_stream_helpers)
 
     def tearDown(self):
-        (settings.agentaus_grounding_one_pass, settings.agentaus_base_url,
-         settings.agentaus_api_key, settings.agentaus_stream_helpers) = self._saved
+        (settings.agentaus_base_url, settings.agentaus_api_key,
+         settings.agentaus_stream_helpers) = self._saved
 
-    def _check(self, *replies, one_pass=True):
-        settings.agentaus_grounding_one_pass = one_pass
+    def _check(self, *replies):
         queue = list(replies)
 
         async def summarise(client, text, **kwargs):
@@ -407,13 +405,6 @@ class AGroundingRevisionThatLosesTheAnswer(unittest.TestCase):
         self.assertEqual(self._check(self._cut("REVISED\n" + most)), self.ANSWER)
         self.assertEqual(self._check("REVISED\nRemoved the claim about g."), self.ANSWER)
         self.assertEqual(self._check("REVISED\n" + most), most.strip())
-
-    def test_the_two_call_path_too(self):
-        most = self.ANSWER[: int(len(self.ANSWER) * 0.8)]
-        gaps = "GAPS\n- g was never read"
-        self.assertEqual(self._check(gaps, "Removed g.", one_pass=False), self.ANSWER)
-        self.assertEqual(self._check(gaps, self._cut(most), one_pass=False), self.ANSWER)
-        self.assertEqual(self._check(gaps, most, one_pass=False), most.strip())
 
     def test_the_streamed_helper_reports_how_it_ended(self):
         stub = stub_server.start(_Upstream, ThreadingHTTPServer)

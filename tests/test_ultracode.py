@@ -1487,6 +1487,7 @@ class TheGraphRoundD12Fixes(unittest.TestCase):
 
     def test_the_guards_read_the_body_the_client_sent_not_the_compacted_one(self):
         import json
+        import httpx
         full = self.body(*self.launch(), self.notification(), *self.read())
         posts = []
 
@@ -1505,6 +1506,33 @@ class TheGraphRoundD12Fixes(unittest.TestCase):
             posts.append(k.get("json_body"))
             return Reply()
 
+        class Streamed:
+            """The same reply as the SSE stream a streamed client's turn reads."""
+            status_code = 200
+
+            async def aread(self):
+                return b""
+
+            async def aiter_lines(self):
+                message = Reply().json()["choices"][0]["message"]
+                calls = [{"index": i, **c} for i, c in enumerate(message["tool_calls"])]
+                yield "data: " + json.dumps({"choices": [{"index": 0, "delta": {
+                    "tool_calls": calls}, "finish_reason": "tool_calls"}]})
+                yield "data: [DONE]"
+
+        class Opening:
+            def __init__(self, body):
+                posts.append(body)
+
+            async def __aenter__(self):
+                return Streamed()
+
+            async def __aexit__(self, *exc):
+                return False
+
+        def open_stream(client, method, url, **k):
+            return Opening(k.get("json"))
+
         async def compact(request, body, **k):
             return self.compacted(body)
 
@@ -1518,7 +1546,7 @@ class TheGraphRoundD12Fixes(unittest.TestCase):
             with mock.patch.object(upstream_http, "_post_with_retry", upstream), \
                     mock.patch.object(context_window, "_fit_to_window", compact), \
                     mock.patch.object(helper_calls, "_plan_turn", no_plan), \
-                    mock.patch.object(settings, "upstream_stream", False), \
+                    mock.patch.object(httpx.AsyncClient, "stream", open_stream), \
                     TestClient(server.app) as client:
                 r = client.post("/v1/messages", json={**full, "stream": stream})
             self.assertEqual(r.status_code, 200, r.text)
