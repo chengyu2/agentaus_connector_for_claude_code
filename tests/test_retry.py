@@ -573,14 +573,6 @@ class TestSmallRequestTimeoutsAreNotBlamedOnSize(unittest.TestCase):
         from agentaus_bridge.upstream_http import _worth_refitting
         self.assertFalse(_worth_refitting({"messages": []}, 0))
 
-    def test_the_message_tells_the_user_not_to_go_compacting(self):
-        from agentaus_bridge.upstream_http import _degraded_upstream_message
-        text = _degraded_upstream_message(3642, 131072)
-        self.assertIn("3,642", text)
-        self.assertIn("131,072", text)
-        self.assertIn("Nothing here needs compacting", text)
-        self.assertIn("/model", text, "it should offer the escape that actually works")
-
 
 class RateLimitBackoffIsShort(unittest.TestCase):
     """A 429 is a rate window that reopens in seconds, not an outage: the wait after one

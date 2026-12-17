@@ -851,15 +851,15 @@ class Settings:
     agentaus_skill_routing: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SKILL_ROUTING", not _DIET)
     )
-    # A subagent follows its session: started from an Agentaus session it runs on Agentaus,
-    # from a Claude session on Claude. Off, a subagent goes by the model id Claude Code
-    # gives it - which, for a session on `agentaus`, is a Claude model.
     # Offer the bridge's own skill library (agentaus_bridge/skill_library, adapted from
     # Anthropic's Apache-2.0 plugins) to Agentaus in every project, and answer `Skill`
     # calls for it in the bridge. Claude sessions never see these.
     agentaus_skill_library: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SKILL_LIBRARY", not _DIET)
     )
+    # A subagent follows its session: started from an Agentaus session it runs on Agentaus,
+    # from a Claude session on Claude. Off, a subagent goes by the model id Claude Code
+    # gives it - which, for a session on `agentaus`, is a Claude model.
     agentaus_subagents_follow_session: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SUBAGENTS_FOLLOW_SESSION", True)
     )
@@ -878,27 +878,16 @@ class Settings:
     agentaus_parallel_agents: bool = field(
         default_factory=lambda: _bool("AGENTAUS_PARALLEL_AGENTS", True)
     )
-    # Run one of the bridge's agent graphs in place of the script Agentaus writes for a
-    # `Workflow` call. See agentaus_bridge/graph.py. On by default for the dynamic graph,
-    # on evidence: across five tasks it averaged 0.64 against 0.57 for Agentaus's own
-    # workflow, with its gains on code - two bug-fix tasks from 0.57 to 0.88 and 0.14 to
-    # 0.50. The fixed graph averaged 0.45. See docs/design/ultracode.md.
+    # Run the bridge's agent graph (graphs/dynamic.js) in place of the script Agentaus writes
+    # for a `Workflow` call. See agentaus_bridge/graph.py. On by default, on evidence: across
+    # five tasks it averaged 0.64 against 0.57 for Agentaus's own workflow, with its gains on
+    # code - two bug-fix tasks from 0.57 to 0.88 and 0.14 to 0.50. The fixed graph it
+    # replaced averaged 0.45. See docs/design/ultracode.md.
     agentaus_workflow_graph: bool = field(
         default_factory=lambda: _bool("AGENTAUS_WORKFLOW_GRAPH", True)
     )
     # How many of the graph's agents may run at once. Agentaus starts answering 524s past
     # about eight concurrent sessions, so lower it when several graphs run together.
-    # Run the FIXED graph for tasks that change code too. Off by default, on evidence: on
-    # code it lost to Agentaus's own workflow (ten functions in one file: 0.30-0.50 against
-    # 0.80). The dynamic graph is not restricted - code is where it gains most.
-    # Which graph runs when AGENTAUS_WORKFLOW_GRAPH is on: "dynamic" (planners decide the
-    # shape of the work, in Markdown; graphs/dynamic.js) or "fixed" (graphs/solve.js).
-    agentaus_graph_kind: str = field(
-        default_factory=lambda: os.environ.get("AGENTAUS_GRAPH_KIND", "dynamic").strip().lower() or "dynamic"
-    )
-    agentaus_graph_for_code: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_GRAPH_FOR_CODE", False)
-    )
     agentaus_graph_width: int = field(
         default_factory=lambda: _int("AGENTAUS_GRAPH_WIDTH", 8)
     )
@@ -917,9 +906,8 @@ class Settings:
     agentaus_graph_budget_s: int = field(
         default_factory=lambda: _int("AGENTAUS_GRAPH_BUDGET_S", 2700)
     )
-    # The hard end for the whole graph (args.total_ms), less the session's time already spent
-    # when the bridge knows it. Measured (d13 c1913): stragglers held a graph past the 7,200 s
-    # kill and nothing it had decided reached the project.
+    # The hard end for the whole graph (args.total_ms). Measured (d13 c1913): stragglers held
+    # a graph past the 7,200 s kill and nothing it had decided reached the project.
     agentaus_graph_total_s: int = field(
         default_factory=lambda: _int("AGENTAUS_GRAPH_TOTAL_S", 5400)
     )
@@ -937,13 +925,13 @@ class Settings:
     agentaus_edit_repair: bool = field(
         default_factory=lambda: _bool("AGENTAUS_EDIT_REPAIR", True)
     )
-    # Put a Read ahead of an Edit/Write the client would refuse as unread or changed since
-    # read (see read_first.py).
     # Say in an Edit's result when it left a name undefined in a Python function (see
     # name_check.py).
     agentaus_name_check: bool = field(
         default_factory=lambda: _bool("AGENTAUS_NAME_CHECK", True)
     )
+    # Put a Read ahead of an Edit/Write the client would refuse as unread or changed since
+    # read (see read_first.py).
     agentaus_read_first: bool = field(
         default_factory=lambda: _bool("AGENTAUS_READ_FIRST", True)
     )

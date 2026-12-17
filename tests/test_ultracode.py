@@ -726,12 +726,12 @@ class MCPSchemasHaveABudget(unittest.TestCase):
 class TheBridgeRunsItsOwnGraph(unittest.TestCase):
     def setUp(self):
         from agentaus_bridge.config import settings
-        self._saved = settings.agentaus_workflow_graph, settings.agentaus_graph_kind
-        settings.agentaus_workflow_graph, settings.agentaus_graph_kind = True, "fixed"
+        self._saved = settings.agentaus_workflow_graph
+        settings.agentaus_workflow_graph = True
 
     def tearDown(self):
         from agentaus_bridge.config import settings
-        settings.agentaus_workflow_graph, settings.agentaus_graph_kind = self._saved
+        settings.agentaus_workflow_graph = self._saved
 
     def call(self, **arguments):
         return {"id": "w", "name": "Workflow", "arguments": __import__("json").dumps(arguments)}
@@ -745,30 +745,14 @@ class TheBridgeRunsItsOwnGraph(unittest.TestCase):
         calls = [self.call(script="export const meta = {} broken(", description="mine")]
         graph_turn._run_graph_instead(calls, self.body())
         args = json.loads(calls[0]["arguments"])
-        self.assertEqual(args["script"], graph.SCRIPT)
+        self.assertEqual(args["script"], graph.DYNAMIC_SCRIPT)
         self.assertEqual(args["args"]["cwd"], "/work/proj")
         self.assertIn("total the claims", args["args"]["task"])
         self.assertEqual(args["description"], "mine")
 
-    def test_the_dynamic_graph_takes_code_work_too(self):
-        from agentaus_bridge.config import settings
-        saved, settings.agentaus_graph_kind = settings.agentaus_graph_kind, "dynamic"
-        try:
-            self.assertTrue(graph.suits("ultracode: fix the bug in tools/bank.py", None))
-        finally:
-            settings.agentaus_graph_kind = saved
-
-    def test_code_work_keeps_agentaus_own_workflow(self):
-        body = {"system": "Primary working directory: /work/proj", "tools": [tool("Workflow")],
-                "messages": [user("ultracode: implement the functions in solutions.py")]}
-        calls = [self.call(script="export const meta = { name: 'own' }")]
-        graph_turn._run_graph_instead(calls, body)
-        self.assertIn("own", calls[0]["arguments"])
-        self.assertIn("export const meta", augment.guidance_for(body))
-
-    def test_data_work_gets_the_graph(self):
+    def test_the_graph_takes_data_and_code_work(self):
         self.assertTrue(graph.suits("ultracode: total the claims in claims.xlsx", None))
-        self.assertFalse(graph.suits("ultracode: fix the bug in tools/bank.py", None))
+        self.assertTrue(graph.suits("ultracode: fix the bug in tools/bank.py", None))
 
     def test_a_script_the_user_wrote_is_not_replaced(self):
         script = "export const meta = { name: 'mine' }\n" + "// the user's own orchestration\n" * 12
@@ -829,21 +813,6 @@ class TheBridgeRunsItsOwnGraph(unittest.TestCase):
         self.assertTrue(graph.is_graph_task({"messages": [user(graph.MARK + "\n# Read one file")]}))
         self.assertFalse(graph.is_graph_task({"messages": [user("compute it")]}))
 
-    def test_every_graph_prompt_carries_the_mark_and_the_graph_runs_end_to_end(self):
-        import shutil, subprocess
-        node = shutil.which("node")
-        if not node:
-            self.skipTest("node is not installed")
-        here = os.path.dirname(os.path.abspath(__file__))
-        script = os.path.join(os.path.dirname(here), "agentaus_bridge", "graphs", "solve.js")
-        r = subprocess.run([node, os.path.join(here, "graph_dry_run.mjs"), script],
-                           capture_output=True, text=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr[-800:])
-        out = __import__("json").loads(r.stdout)
-        self.assertGreater(out["agents"], 30)
-        self.assertLessEqual(out["peak"], 8, "the graph must hold its concurrency cap")
-        self.assertEqual(out["deliverables"], ["answers.json"])
-
 
 class TheDynamicGraph(unittest.TestCase):
     def test_every_role_has_a_skill(self):
@@ -851,10 +820,8 @@ class TheDynamicGraph(unittest.TestCase):
             self.assertIn(role, graph.SKILLS)
             self.assertIn("Markdown", graph.SKILLS[role])
 
-    def test_the_dynamic_graph_is_the_default_kind_and_carries_the_skills(self):
+    def test_the_dynamic_graph_carries_the_skills(self):
         import json
-        from agentaus_bridge.config import settings
-        self.assertEqual(settings.agentaus_graph_kind, "dynamic")
         call = {"id": "w", "name": "Workflow", "arguments": json.dumps({"script": "agentaus-solve"})}
         args = json.loads(graph.expand(call, "ultracode: total it", "/w")["arguments"])
         self.assertEqual(args["script"], graph.DYNAMIC_SCRIPT)
@@ -992,8 +959,6 @@ class TheDynamicGraph(unittest.TestCase):
             fh.write("def test_x():\n    pass\n")
         old = os.path.join(graph.scratch_of(cwd), "leftover")
         os.makedirs(old, exist_ok=True)
-        from agentaus_bridge.config import settings
-        self.assertEqual(settings.agentaus_graph_kind, "dynamic")
         call = {"id": "w", "name": "Workflow", "arguments": json.dumps({"script": "x"})}
         args = json.loads(graph.expand(call, "ultracode: do it", cwd)["arguments"])["args"]
 
@@ -1395,12 +1360,12 @@ class TheGraphRoundD12Fixes(unittest.TestCase):
         from agentaus_bridge.config import settings
         graph.forget_runs()
         self.addCleanup(graph.forget_runs)
-        self._saved = settings.agentaus_workflow_graph, settings.agentaus_graph_kind
-        settings.agentaus_workflow_graph, settings.agentaus_graph_kind = True, "dynamic"
+        self._saved = settings.agentaus_workflow_graph
+        settings.agentaus_workflow_graph = True
 
     def tearDown(self):
         from agentaus_bridge.config import settings
-        settings.agentaus_workflow_graph, settings.agentaus_graph_kind = self._saved
+        settings.agentaus_workflow_graph = self._saved
 
     def edit(self, path="/w/d12proj/solutions.py"):
         import json
@@ -1519,7 +1484,6 @@ class TheGraphRoundD12Fixes(unittest.TestCase):
             again = self.workflow()
             graph_turn._run_graph_instead([again], empty)
             self.assertEqual(json.loads(again["arguments"])["args"]["task"], task)
-        self.assertEqual(settings.agentaus_graph_kind, "dynamic")
 
     def test_the_guards_read_the_body_the_client_sent_not_the_compacted_one(self):
         import json

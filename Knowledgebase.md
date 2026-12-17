@@ -68,7 +68,7 @@ only add latency and noise.
 | Path | What it is |
 | --- | --- |
 | `agentaus_bridge/` | The package: 38 Python modules, ~800 KB. The connector itself. |
-| `agentaus_bridge/graphs/` | `solve.js`, `dynamic.js` (the agent-graph scripts), `skills/` (8 markdown skill files). |
+| `agentaus_bridge/graphs/` | `dynamic.js` (the agent-graph script), `skills/` (8 markdown skill files). |
 | `agentaus_bridge/skill_library/` | 9 bundled skills adapted from Anthropic's plugins, with LICENSE and NOTICE. |
 | `tests/` | 48 `.py` test files (1070 test functions) + 2 `.mjs` graph dry-runs + `integration_test.py` + `smoke_test.py` + `conftest.py` + `stub_server.py` + `xml_style.py`. |
 | `benchmarks/` | Thin benchmark harness: `run.py`, `harness.py`, `baselines.py`, `humaneval.py`, `retrieval.py`, `injection.py`, `documents.py`, `coverage.py`, `data/`, `results/`. |
@@ -732,20 +732,19 @@ When Agentaus calls `Workflow`, the bridge **substitutes its own graph script** 
 script the model wrote, before Claude Code sees it. Rationale: Agentaus's self-written
 workflows were its weakest thing — one-line scripts, unbalanced brackets, `Bash()` called
 inside scripts, subagent prompts with no rules, verifiers told to "repeat the calculations
-as before", nothing passed between agents. The graph is built on four principles: **many
-agents; one small simple prompt per agent; many steps; redundancy** — a backup for every
-fallible step, every answer reached 3 independent ways.
+as before", nothing passed between agents. In the graph, planner agents decide the shape of
+the work in Markdown (subtasks, solvers per subtask, merging, checking); the script is only
+the runtime that carries the plan out. (The earlier fixed ten-stage graph, `solve.js`, was
+removed; commit `6581976` is the last that has it.)
 
 - `MARK = "[agentaus-graph]"` is put at the start of every graph/subagent prompt and used
   throughout to detect graph-originated traffic (guarded writes, `time_up`, `overdue`,
   `exact_command`, import-guarding, plain-text writes).
-- `graphs/solve.js` and `graphs/dynamic.js` are the two graph scripts; a `skills/` subfolder
-  holds 8 markdown skills pre-read once (so agents don't read their own instructions off
-  disk). `script_for()` returns the dynamic script if `AGENTAUS_GRAPH_KIND == "dynamic"`
-  else the fixed one.
-- `graph.expand(call, task, cwd, started_at)` replaces the script with the bridge's graph,
-  computes `total_ms` (a hard end derived from the turn budget, floored at 60 s — the harness
-  kills runs at 7200 s and graphs start 10–95 s into a session), and keys behaviour off the
+- `graphs/dynamic.js` is the graph script; a `skills/` subfolder holds 8 markdown skills
+  pre-read once (so agents don't read their own instructions off disk).
+- `graph.expand(call, task, cwd)` replaces the script with the bridge's graph,
+  computes `total_ms` (`AGENTAUS_GRAPH_TOTAL_S`, floored at 60 s — the harness
+  kills runs at 7200 s), and keys behaviour off the
   `[agentaus-graph]` mark. `graph.guarded_writes`, `focus`, `trim_results`, `overdue`,
   `time_up`, `plain_text_writes`, `exact_command`, `note_run`/`remember_run` for session
   state. `_without_graph_script` strips a graph script down to a `{description, script: agentaus-solve}` stand-in before it blows the window.
@@ -983,8 +982,7 @@ By area:
 - **Support helpers:** `tests/conftest.py` (pytest fixtures) and `tests/stub_server.py` (a stub
   HTTP endpoint for tests that do not need a real bridge) — not test modules, not counted in
   the 48 test files.
-- **Graph dry-runs:** `graph_dry_run.mjs` (schema-shaped answers from a mock agent, a null
-  every 17th call to exercise backups), `graph_dynamic_dry_run.mjs` (mock answering in each
+- **Graph dry-run:** `graph_dynamic_dry_run.mjs` (mock answering in each
   skill's Markdown, dropping every 13th call, failing one check so backups/redo/merge run).
 
 ---

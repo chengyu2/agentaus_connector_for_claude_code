@@ -551,14 +551,11 @@ class HealthEndpoint(_WithStub):
 # --- 6. The graph's clock ------------------------------------------------------------------
 
 class GraphArgs(unittest.TestCase):
-    def test_the_graph_gets_a_hard_end_less_the_sessions_time_so_far(self):
+    def test_the_graph_gets_a_hard_end(self):
         call = {"name": "Workflow", "arguments": json.dumps({"script": "x"})}
-        with mock.patch.object(graph, "prepare", return_value={}), \
-                mock.patch.object(settings, "agentaus_graph_kind", "dynamic"):
+        with mock.patch.object(graph, "prepare", return_value={}):
             fresh = json.loads(graph.expand(call, "do it", "/tmp/x")["arguments"])["args"]
-            later = json.loads(graph.expand(call, "do it", "/tmp/x", time.time() - 600)["arguments"])["args"]
         self.assertEqual(fresh["total_ms"], settings.agentaus_graph_total_s * 1000)
-        self.assertAlmostEqual(later["total_ms"], (settings.agentaus_graph_total_s - 600) * 1000, delta=2000)
         self.assertEqual(fresh["writer_ms"], (settings.agentaus_graph_writer_max_s + 120) * 1000)
         self.assertEqual(settings.agentaus_graph_total_s, 5400)
 

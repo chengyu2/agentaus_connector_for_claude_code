@@ -124,9 +124,10 @@ What these numbers say, and what they do not:
 
 ## An experiment that did not pay: a fixed agent graph
 
-**Superseded by the [dynamic graph](#the-dynamic-graph-planners-decide-the-shape-in-markdown).**
-`AGENTAUS_GRAPH_KIND=fixed` selects it. It is kept because the measurements below are what
-led to the dynamic design.
+**Superseded by the [dynamic graph](#the-dynamic-graph-planners-decide-the-shape-in-markdown),
+and removed from the bridge.** Commit `6581976` is the last that has it
+(`git show 6581976:agentaus_bridge/graphs/solve.js`). This section stays because the
+measurements below are what led to the dynamic design.
 
 The fixes above made Agentaus's own workflows *run*. They did not make them *good*: its
 scripts carried prompts like "compute the required statistics from the provided files",
@@ -135,7 +136,7 @@ result to the next. Every fix aimed at the script it wrote was one more rule it 
 to follow.
 
 So the experiment: when an opted-in Agentaus main loop calls `Workflow`, the bridge runs its own graph,
-[`agentaus_bridge/graphs/solve.js`](../../agentaus_bridge/graphs/solve.js), in place of the
+`agentaus_bridge/graphs/solve.js`, in place of the
 model's script, passing the user's request and the working directory. Agentaus only
 decides to run it, waits, and checks the result. Four principles shape it, each from how
 this model measurably behaves:
@@ -215,7 +216,7 @@ configuration came close to Opus. What the runs showed:
   fallback keep it from ending empty, not from ending short.
 - **Code is where it loses most.** Ten functions in one file: 0.80 by Agentaus's own script
   in ten minutes, 0.40 through the graph in an hour. Even with code routed away from the
-  graph (`AGENTAUS_GRAPH_FOR_CODE=false`, the default when the graph is on), it did not beat
+  graph (the default while it was on), it did not beat
   the own-workflow numbers on data or documents.
 
 The tasks Opus leaves headroom on are where this should be retried: `he10` is the closest
@@ -223,7 +224,7 @@ The tasks Opus leaves headroom on are where this should be retried: `he10` is th
 
 ## The dynamic graph: planners decide the shape, in Markdown
 
-**On by default for ultracode** (`AGENTAUS_WORKFLOW_GRAPH=true`, `AGENTAUS_GRAPH_KIND=dynamic`).
+**On by default for ultracode** (`AGENTAUS_WORKFLOW_GRAPH=true`).
 
 The fixed graph gave every task the same ten stages and every item three solvers. Here the
 shape is decided per task by agents, and the script

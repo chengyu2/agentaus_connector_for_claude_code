@@ -222,7 +222,7 @@ class PreparedPaths(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TheGraphsAgree(unittest.TestCase):
-    """dynamic.js and solve.js build the scratch path themselves; it must be the bridge's."""
+    """dynamic.js builds the scratch path itself; it must be the bridge's."""
 
     def js_scratch(self, script: str, args: dict) -> str:
         with open(os.path.join(os.path.dirname(graph.__file__), "graphs", script), encoding="utf-8") as fh:
@@ -242,8 +242,6 @@ class TheGraphsAgree(unittest.TestCase):
     def test_an_older_bridge_without_the_root_still_gets_tmp(self):
         self.assertEqual(self.js_scratch("dynamic.js", {"cwd": "/Users/me/proj"}),
                          "/tmp/agentaus-graph/Users_me_proj-dyn")
-        self.assertEqual(self.js_scratch("solve.js", {"cwd": "/Users/me/proj"}),
-                         "/tmp/agentaus-graph/Users_me_proj")
 
 
 if __name__ == "__main__":

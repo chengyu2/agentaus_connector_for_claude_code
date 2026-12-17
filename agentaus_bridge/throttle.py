@@ -188,8 +188,6 @@ def reset() -> None:
 
 # --- Upstream health ----------------------------------------------------------------------
 
-_GATEWAY = _OVERLOAD | {408, 425, 525, 526, 527}
-
 
 class Health:
     """The last WINDOW_S of upstream outcomes, and whether the upstream is down.
