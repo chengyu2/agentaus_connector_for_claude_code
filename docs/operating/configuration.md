@@ -40,6 +40,7 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_SEARCH_SOFT_DEADLINE` | `180` | Seconds a search waits for its excerpts before returning the ones that answered and naming the rest. `0` turns it off |
 | `AGENTAUS_SEARCH_STRAGGLER_FACTOR` | `3` | Once every excerpt has a slot and half have answered, stop waiting after this many times the first answer's time. `0` turns it off |
 | `AGENTAUS_SEARCH_STRAGGLER_FLOOR` | `30` | The straggler rule never stops waiting sooner than this many seconds after the last excerpt started |
+| `AGENTAUS_SEARCH_CACHE_ENTRIES` | `2000` | Excerpt answers cached by content, so a repeated search over identical text reuses the answer instead of another ~30 s Agentaus call per excerpt. `0` turns the cache off |
 | `AGENTAUS_SEARCH_MIN_CANDIDATES` | `3` | Below this many shortlisted files, distrust the shortlist and read everything |
 | `AGENTAUS_SEARCH_MAX_FILE_BYTES` | `1048576` | Skip files larger than this |
 | `AGENTAUS_SEARCH_ROOTS` | *(empty)* | Colon-separated (`;` on Windows) directories search may read. Empty confines reads to the request's working directory (the bridge process's cwd when none was named), plus the bridge's skill library |

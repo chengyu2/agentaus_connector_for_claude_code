@@ -623,6 +623,13 @@ class Settings:
     agentaus_search_literal_fast: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SEARCH_LITERAL_FAST", True)
     )
+    # Excerpt answers cached by content, so a repeated search over identical text - the
+    # same query in one session, or the same files in sibling worktrees - reuses the
+    # answer instead of spending another ~30 s Agentaus call per excerpt. 0 turns the
+    # cache off.
+    agentaus_search_cache_entries: int = field(
+        default_factory=lambda: _int("AGENTAUS_SEARCH_CACHE_ENTRIES", 2000)
+    )
     # Soft deadline for one search's excerpt reads, in seconds. The search keeps the
     # excerpts that already answered and reports the rest rather than losing everything
     # to the tool timeout. 0 turns the soft deadline off.

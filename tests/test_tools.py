@@ -65,6 +65,9 @@ def responder(*, terms: str = "semaphore\nconcurrency", hit_on: str = "", answer
 
 
 class TestSearchFindsWhatRegexCannot(unittest.TestCase):
+    def setUp(self):
+        tools.reset_search_cache()
+
     def test_finds_a_file_the_query_words_never_appear_in(self):
         """The reason this tool exists.
 
@@ -126,6 +129,9 @@ class TestSearchFindsWhatRegexCannot(unittest.TestCase):
 
 
 class TestResultsAreReportedHonestly(unittest.TestCase):
+    def setUp(self):
+        tools.reset_search_cache()
+
     def test_none_answers_are_dropped(self):
         with _Tree({"a.py": "x = 1\n", "b.py": "y = 2\n"}) as tree:
             call = responder(terms="x\ny", hit_on="a.py", answer="1: x = 1")
@@ -174,6 +180,9 @@ class TestResultsAreReportedHonestly(unittest.TestCase):
 
 
 class TestWhatItRefusesToRead(unittest.TestCase):
+    def setUp(self):
+        tools.reset_search_cache()
+
     def test_secrets_are_never_read_even_when_they_match(self):
         with _Tree({
             ".env": "AGENTAUS_API_KEY=secret-value\n",
@@ -311,6 +320,9 @@ class TestWhatItRefusesToRead(unittest.TestCase):
 
 
 class TestConcurrency(unittest.TestCase):
+    def setUp(self):
+        tools.reset_search_cache()
+
     def test_search_respects_the_shared_cap(self):
         in_flight = {"now": 0, "peak": 0}
 
@@ -625,6 +637,7 @@ class TestLearnedCapacity(unittest.TestCase):
 
     def setUp(self):
         tools.reset_learned_capacity()
+        tools.reset_search_cache()
 
     def tearDown(self):
         tools.reset_learned_capacity()
@@ -821,6 +834,9 @@ class TestZoomSizesInTokensOnly(unittest.TestCase):
 class TestSoftDeadline(unittest.TestCase):
     """A slow excerpt must not cost the excerpts that already answered."""
 
+    def setUp(self):
+        tools.reset_search_cache()
+
     def _settings(self, soft: float, straggler: float, floor: float = 30.0):
         previous = (settings.agentaus_search_soft_deadline_seconds,
                     settings.agentaus_search_straggler_factor,
@@ -925,6 +941,9 @@ class TestPicksFloor(unittest.TestCase):
 
 
 class TestSearchLogCarriesRequestId(unittest.TestCase):
+    def setUp(self):
+        tools.reset_search_cache()
+
     def test_search_line_names_the_request(self):
         from agentaus_bridge import request_log
         token = request_log._request_id.set("abc12345")
@@ -1235,3 +1254,66 @@ class TestLiteralFastPathIsConservative(unittest.TestCase):
                                  "where is foo_bar used")
         self.assertEqual(seen, [])
         self.assertLess(len(out), 6000)
+
+
+class TestSearchCache(unittest.TestCase):
+    """Excerpt answers are reused for identical text, never for changed text."""
+
+    def setUp(self):
+        tools.reset_search_cache()
+
+    def _excerpt_calls(self, call) -> int:
+        return len([p for p in call.seen if "<excerpt file=" in p])
+
+    def test_a_repeated_search_reads_nothing_and_returns_the_same_output(self):
+        files = {"a.py": "x = 1\n", "b.py": "y = 2\n"}
+        with _Tree(files) as tree:
+            call = responder(terms="x\ny", hit_on="a.py", answer="1: x = 1")
+            first = run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+            second = run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+        self.assertEqual(first, second)
+        self.assertEqual(self._excerpt_calls(call), 2,
+                         "the second run should have reused the cached answers")
+
+    def test_a_changed_file_is_read_again(self):
+        with _Tree({"a.py": "x = 1\n"}) as tree:
+            call = responder(terms="x", hit_on="a.py", answer="1: x = 1")
+            run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+            path = os.path.join(tree.path, "a.py")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("x = 2\n")
+            run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+        self.assertEqual(self._excerpt_calls(call), 2,
+                         "a changed file must miss the cache and be read again")
+
+    def test_same_content_in_another_directory_hits_and_names_that_directory(self):
+        with _Tree({"a.py": "x = 1\n"}) as first, \
+                _Tree({"b.py": "x = 1\n"}) as second:
+            call = responder(terms="x", hit_on="a.py", answer="1: x = 1")
+            run(tools.run_search("where is x", first.path, None, call, default_path=first.path))
+            out = run(tools.run_search("where is x", second.path, None, call, default_path=second.path))
+        self.assertEqual(self._excerpt_calls(call), 1,
+                         "identical content in a sibling tree should hit the cache")
+        self.assertIn("b.py", out)
+        self.assertNotIn(os.path.join(first.path, "a.py"), out)
+
+    def test_zero_entries_turns_the_cache_off(self):
+        previous = settings.agentaus_search_cache_entries
+        settings.agentaus_search_cache_entries = 0
+        try:
+            with _Tree({"a.py": "x = 1\n"}) as tree:
+                call = responder(terms="x", hit_on="a.py", answer="1: x = 1")
+                run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+                run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+        finally:
+            settings.agentaus_search_cache_entries = previous
+        self.assertEqual(self._excerpt_calls(call), 2,
+                         "with the cache off every run must call the model again")
+
+    def test_a_none_answer_is_cached_too(self):
+        with _Tree({"a.py": "x = 1\n"}) as tree:
+            call = responder(terms="x", hit_on="nothing-matches-this")
+            run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+            run(tools.run_search("where is x", tree.path, None, call, default_path=tree.path))
+        self.assertEqual(self._excerpt_calls(call), 1,
+                         "a NONE answer must be cached like any other")
