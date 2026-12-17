@@ -97,8 +97,34 @@ class TestRenderingTheProcedure(unittest.TestCase):
         """Describing a procedure that is not there is the same mistake as describing a
         tool that is not on the wire."""
         self.assertEqual(skills.render(project("analyse-data"), ["nonexistent"]), "")
-        self.assertEqual(skills.render(None, ["analyse-data"]), "")
         self.assertEqual(skills.render(project("analyse-data"), []), "")
+
+    def test_a_project_without_the_skill_gets_the_library_copy(self):
+        """The gates ask for skills by name in every project, not only in ones that carry
+        their own `.claude/skills` copy."""
+        library = os.path.join(project("analyse-data"), ".claude", "skills")
+        saved = skills.LIBRARY
+        skills.LIBRARY = library
+        try:
+            self.assertIn("How to do analyse-data", skills.render(None, ["analyse-data"]))
+            self.assertIn("How to do analyse-data", skills.render(project(), ["analyse-data"]))
+            self.assertEqual(skills.render(None, ["nonexistent"]), "")
+        finally:
+            skills.LIBRARY = saved
+
+    def test_the_project_copy_wins_over_the_library(self):
+        library = os.path.join(project("analyse-data"), ".claude", "skills")
+        mine = project("analyse-data")
+        with open(os.path.join(mine, ".claude", "skills", "analyse-data", "SKILL.md"), "w") as h:
+            h.write("---\nname: analyse-data\ndescription: mine\n---\n\n# The project's own way\n")
+        saved = skills.LIBRARY
+        skills.LIBRARY = library
+        try:
+            text = skills.render(mine, ["analyse-data"])
+            self.assertIn("The project's own way", text)
+            self.assertNotIn("How to do analyse-data", text)
+        finally:
+            skills.LIBRARY = saved
 
     def test_at_most_two_are_injected(self):
         root = project("a", "b", "c", "d")

@@ -143,7 +143,7 @@ def render(cwd: str | None, wanted: list[str]) -> str:
     """
     if not wanted:
         return ""
-    have = available(cwd)
+    have = with_library(cwd)
     chosen = [(n, have[n]) for n in wanted if n in have][:_MAX_SKILLS]
     if not chosen:
         return ""
@@ -302,6 +302,15 @@ LIBRARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skill_librar
 # Served on request rather than injected, so a library skill may be longer than an
 # injected one - a review lens set or a phase-by-phase workflow does not fit in 9000.
 _LIBRARY_MAX_CHARS = 40000
+
+
+def with_library(cwd: str | None) -> dict[str, str]:
+    """Every skill this turn can be handed, name -> body: the project's own, then the
+    library's for any name the project does not have. The bridge's gates ask for skills such
+    as `analyse-data` by name, and a project without its own copy must still get one."""
+    have = {name: body for name, (_, body) in _load_root(LIBRARY, _LIBRARY_MAX_CHARS).items()}
+    have.update(available(cwd))
+    return have
 
 
 def library() -> dict[str, str]:

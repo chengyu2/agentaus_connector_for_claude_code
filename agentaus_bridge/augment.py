@@ -1161,9 +1161,10 @@ _USE_WHEN = re.compile(
     r"(?:\bUse (?:this (?:skill|agent) |it )?(?:when(?:ever)?|if)\b|\bTriggers on\b|[\u2014;]\s*when\b)"
     r"[:,]?\s*(.+)", re.I)
 
-# Most listed, fewest words: this is read before every turn by a model that handles a
-# long list of rules badly, so each entry is one line and the list is capped.
-_MAX_ROUTES_SKILLS = 28
+# One line per skill, fewest words. The cap is a guard against a runaway listing, not a
+# budget: every skill the bridge ships must get its routing line (17 Dec 2026, the library
+# grew past 40 skills), and Agentaus usage is not limited.
+_MAX_ROUTES_SKILLS = 120
 _MAX_ROUTES_AGENTS = 5
 _ROUTE_CHARS = 230
 
@@ -1266,7 +1267,8 @@ def with_guidance(system, body: dict | None = None, *, routing: bool = True,
     # ground, or a project without it would be handed neither.
     wanted = skills_for(body)
     root = skills.locate(system, body) if wanted else None
-    present = tuple(n for n in wanted if n in skills.available(root)) if root else ()
+    # The project's own copy first, else the bridge's library copy (skills.with_library).
+    present = tuple(n for n in wanted if n in skills.with_library(root)) if wanted else ()
     notes = guidance_for(body, covered_by_skill=present, routing=routing,
                          workflow_opt_in=workflow_opt_in, write_now=write_now)
     if present:
