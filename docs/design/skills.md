@@ -137,6 +137,11 @@ plugins (attribution in its `NOTICE`), rewritten for this model in annotated Mar
 | `live-api-probe` | Written here: counted calls per request variant against a real API, a regex check plus a strict model judge, and a re-test of the exact fix wording; a stdlib runner that never prints header values |
 | `video-editing` | Written here: ffmpeg, yt-dlp and Whisper recipes, scene-change contact sheets for judging what is on screen, transcripts saved as Markdown for Doc Hub, and output checks |
 | `tutor` | Anthropic's `learn` skill (Apache-2.0): diagnose, one step per turn, quizzes, flashcards and learning paths, with learner notes saved for Doc Hub |
+| `multi-agent-work-packages` | Written here from past sessions: audit, one background helper per package in its own worktree, reviewers who try to refute, merge in an integration worktree (never the live checkout) and gate; merge and worktree-prune scripts |
+| `service-health-monitor` | Written here from past sessions: periodic check of a long-running service or agent fleet (deploy state, processes, zombies, disk, clean live checkout, ranked failures) with a read-only snapshot script |
+| `launchd-services` | Written here (macOS) from past sessions: install, restart only when idle and confirm the new PID, reschedule and inspect per-user launchd services; keep awake or wake for overnight work; a plist writer script |
+| `long-running-jobs` | Written here from past sessions: smoke test and estimate first, background run with a done line, resumable job lists, provenance (command, versions, SHA, diff, hashes), never delete sources or publish without asking |
+| `model-evaluation` | Written here from past sessions: script-graded A/B evals with a held-out split, isolated agent runs, a check that each arm hit its model, Wilson intervals; a resumable runner that saves transcripts to Doc Hub pages |
 
 Claude Code has never heard of them, so the bridge serves them itself
 (always on). It adds them to the listing, after the project's

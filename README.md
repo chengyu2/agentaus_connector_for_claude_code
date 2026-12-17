@@ -1069,6 +1069,9 @@ addressing PR feedback, feature development, macOS app builds, infrastructure as
 `agentaus_bridge/skill_library/` (code review, commits and PRs, feature development,
 cited research reports and fact sheets, live API probes, video editing, tutoring and
 more), offered in every project. Both are always on. A project skill with the same
+`agentaus_bridge/skill_library/` (code review, commits and PRs, feature development,
+multi-agent work packages, service health checks, launchd services, long-running jobs,
+model evaluation and more), offered in every project. Both are always on. A project skill with the same
 name wins. How the gate and routing work: [docs/design/skills.md](docs/design/skills.md).
 
 | Skill | The pain point it encodes |
