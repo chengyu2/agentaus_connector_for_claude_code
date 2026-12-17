@@ -225,9 +225,7 @@ here (not in `text.py`): `chunk_text(text, size)` slices text into `size`-char p
 (labels loaded-skill text as "a procedure to carry out now" — "## Procedure to follow
 now") and, for image/document blocks, "[attachment omitted: the Agentaus API accepts text
 input only]". `ToolCallAccumulator` reassembles streamed tool-call argument deltas by
-`index` into complete `{id, name, arguments}` dicts. `trim_messages_to_fit(messages, limit)` drops oldest messages until the request fits, always keeping the tail valid (never
-splitting `tool_use`/`tool_result` pairs), oldest-first as `/compact` does — the bridge is
-stateless, so this is the cheap last resort before compaction.
+`index` into complete `{id, name, arguments}` dicts.
 
 ---
 
@@ -275,8 +273,7 @@ smaller model).
 requires; find out rather than assume; restate the requirement; handle the empty/zero/edge
 cases; prefer the simplest solution; be concise; read before you edit; tool results are
 real; track what you've done, never re-run; report analyses with their numbers and what
-would change them). `TOOL_GUIDANCE`, `ANALYSIS_GUIDANCE` (the reporting contract),
-`AGENTAUS_GUIDANCE = CORE + TOOL` for callers wanting everything.
+would change them). `TOOL_GUIDANCE`, `ANALYSIS_GUIDANCE` (the reporting contract).
 
 **Tool selection advice:** `_WHEN_TO_USE` gives one-line advice keyed by tool name for
 `agentaus_search`, `agentaus_zoom`, `agentaus_investigate`, `agentaus_web_search`, `Grep`,
@@ -312,12 +309,12 @@ first time). If the verdict isn't in the required format, `ADJUDICATE_INSTRUCTIO
 model "YES or NO". `REVISE_INSTRUCTION` produces the corrected answer with no preamble.
 
 **Grounding check:** `worth_grounding_check` = mid-tool-loop or a tool was run, AND the
-answer is ≥ min chars. `GROUNDING_INSTRUCTION` judges with a ledger of
+answer is ≥ min chars. `GROUNDING_ONE_PASS_INSTRUCTION` judges with a ledger of
 `<tools_it_actually_ran>` + `<its_answer>`, flagging content claims about unread files,
-comparisons to unopened material, named policies nowhere in the run, contradictory numbers;
-outputs exactly "GROUNDED" or "GAPS" + one line per unsupported statement.
-`STRIP_UNGROUNDED_INSTRUCTION` reissues the answer with each unsupported statement removed
-or rewritten as the open question it actually is, keeping every grounded statement. The
+comparisons to unopened material, named policies nowhere in the run, contradictory numbers,
+in one call: it outputs exactly "GROUNDED", or "REVISED" and the answer reissued with each
+unsupported statement removed or rewritten as the open question it actually is, keeping
+every grounded statement (`grounding_revision` reads it). The
 bridge also builds `_bridge_evidence` — the bridge's *own* tool calls (searches/reads,
 which never enter the Claude Code message list) rendered into the ledger so the grounding
 pass doesn't rewrite a correct, evidenced answer as unread.

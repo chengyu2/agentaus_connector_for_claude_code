@@ -65,7 +65,7 @@ from .bridge_responses import (
 )
 from .config import settings
 from .context_window import _calibrate_from_usage, _get_distiller
-from .conversation_text import _last_user_text, _original_request, _user_texts
+from .conversation_text import _last_user_text, _user_texts
 from .graph_turn import (
     _graph_launch,
     _graph_main_loop,
@@ -224,8 +224,9 @@ async def _handle_agentaus(
         return anthropic_request_to_agentaus(
             tail_notes.attach(current, notes_holder["notes"])[0],
             system_prompt_overwrite=settings.system_prompt_overwrite,
-            # Streamed upstream whatever the client asked: see config.upstream_stream.
-            stream=settings.upstream_stream,
+            # Streamed upstream whatever the client asked: buffered upstream calls drew 524s
+            # about 76 times in 109, streamed ones 7 in 38 over the same windows.
+            stream=True,
         )
 
     async def prepare(
@@ -419,20 +420,13 @@ async def _handle_agentaus(
                     limit=settings.agentaus_tool_ledger_limit,
                 )}
 
-        # Many calls in, and the file the request asked for still does not exist: say so
-        # where the model reads it on every step. Measured: a Q&A turn read files one at a
-        # time for ten minutes and timed out without ever writing its answers file.
-        if ((settings.agentaus_deliverable_nudge_calls > 0 or settings.agentaus_rewrite_nudge)
-                and fitted.get("tools")
+        # Once the turn has written a large file, ask for Edits to it rather than
+        # whole-file rewrites, where the model reads it on every step.
+        if (settings.agentaus_rewrite_nudge and fitted.get("tools")
                 and not is_subagent_turn(fitted) and not graph.is_graph_task(fitted)):
             with contextlib.suppress(Exception):
-                nudge = finish.deliverable_nudge(
-                    _original_request(received), working_directory_of(received),
-                    list(received.get("messages") or []),
-                    after_calls=settings.agentaus_deliverable_nudge_calls)
-                if settings.agentaus_rewrite_nudge:
-                    nudge += finish.rewrite_nudge(list(received.get("messages") or []),
-                                                  working_directory_of(received))
+                nudge = finish.rewrite_nudge(list(received.get("messages") or []),
+                                             working_directory_of(received))
                 if nudge and tail is not None:
                     tail.append(nudge)
                     rlog(logging.INFO, "finish nudge: %d chars", len(nudge))

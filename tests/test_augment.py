@@ -20,7 +20,6 @@ from agentaus_bridge.augment import (  # noqa: E402
     TOOL_GUIDANCE,
     declared_verdict,
     guidance_for,
-    review_says_ok,
     with_guidance,
     worth_reviewing,
 )
@@ -77,26 +76,6 @@ class TestSystemPromptComposition(unittest.TestCase):
         with_guidance(blocks, {})
 
         self.assertEqual(len(blocks), 1, "the caller's list was modified in place")
-
-
-class TestReviewVerdict(unittest.TestCase):
-    def test_plain_approval_is_recognised(self):
-        for verdict in ("OK", "ok", " OK ", "OK.", "**OK**", "`OK`"):
-            self.assertTrue(review_says_ok(verdict), f"{verdict!r} not read as approval")
-
-    def test_real_defects_are_not_read_as_approval(self):
-        verdict = "The function fails on an empty list: median([]) raises IndexError."
-
-        self.assertFalse(review_says_ok(verdict))
-
-    def test_empty_review_keeps_the_original_answer(self):
-        """A reviewer that returns nothing must not trigger a rewrite."""
-        self.assertTrue(review_says_ok(""))
-
-    def test_a_long_reply_starting_with_ok_is_still_treated_as_defects(self):
-        verdict = "OK, but there is a real problem: the empty case is unhandled " * 3
-
-        self.assertFalse(review_says_ok(verdict))
 
 
 class TestReviewThreshold(unittest.TestCase):
@@ -163,10 +142,6 @@ class TestDeclaredVerdict(unittest.TestCase):
 
     def test_empty_review_is_treated_as_sound(self):
         self.assertIs(declared_verdict(""), True)
-
-    def test_fallback_still_works_without_a_model(self):
-        self.assertTrue(review_says_ok("VERDICT: OK"))
-        self.assertFalse(review_says_ok("VERDICT: DEFECTS\n- broken"))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,6 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_FALLBACK_PATH` | `AGENTAUS_PATH` | The fallback server's endpoint path |
 | `AGENTAUS_FALLBACK_CONCURRENCY` | `4` | The fallback server's own adaptive-limit ceiling. A session moves to the fallback while the primary is down, or starts there while every primary slot is busy, and stays on its server otherwise |
 | `AGENTAUS_SYSTEM_PROMPT_OVERWRITE` | `true` | Replace the Agentaus persona with Claude Code's prompt |
-| `AGENTAUS_UPSTREAM_STREAM` | `true` | Request SSE from Agentaus rather than polling for a whole reply |
 | `AGENTAUS_MODEL_MARKERS` | `agentaus` | Comma-separated substrings that route to Agentaus |
 | `AGENTAUS_FORCE_ALL` | `false` | Ignore the model id; send everything to Agentaus |
 | `AGENTAUS_MAX_INPUT_TOKENS` | `AGENTAUS_CONTEXT_WINDOW` in `agentaus_bridge/config.py` | Agentaus' context window. Defaults in code and lowers itself to a smaller limit Agentaus reports in its own error messages; setting it explicitly overrides both. `0` disables the check |
@@ -72,15 +71,12 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_THINKING_VISIBLE` | `true` | Show that plan as a thinking block. `false` still uses it, but does not display it |
 | `AGENTAUS_PLAN_ASYNC` | `true` | Run the planner beside the turn's first call instead of before it; the plan joins every later request of the turn |
 | `AGENTAUS_PLAN_WAIT_SECONDS` | `10` | How long the first request after a tool result waits for a plan still being written. Later requests never wait |
-| `AGENTAUS_GROUNDING_ONE_PASS` | `true` | The grounding check returns `GROUNDED` or the corrected answer in one call, instead of a verdict call and a rewrite call |
 | `AGENTAUS_OVERLAP_CHECKS` | `true` | Start the grounding check beside the stall check; it is cancelled if the turn is re-asked |
 | `AGENTAUS_BATCH_TOOLS` | `true` | Offer `run_tools`, whose argument is a list of tool calls, beside the real tools. Agentaus' API returns one tool call per reply and drops the rest; this lets one reply carry several. See `agentaus_bridge/batching.py` |
 | `AGENTAUS_PROMPT_DIET` | `true` | A shorter, sharper prompt: a short operating block in place of the long notes, capped descriptions for non-core tools (core tools such as Bash, Edit and Read keep their full manuals), and no tool-selection or routing sections. Sets the defaults of `AGENTAUS_SKILL_LIBRARY`, `AGENTAUS_SKILL_ROUTING` and `AGENTAUS_INVESTIGATE` to `false`; each still wins when set. See `agentaus_bridge/diet.py` |
 | `AGENTAUS_TEMPERATURE` | `0.2` | Sampling temperature for main-loop calls (helper calls are not affected). Empty sends none, so Agentaus uses its default; `client` forwards Claude Code's value, which it omits while adaptive thinking is on. Must be a finite number from 0 to 2; anything else sends none and logs a warning |
 | `AGENTAUS_TOP_P` | *(empty)* | Nucleus sampling for main-loop calls. Empty sends none; a value outside above 0 up to 1 (or not a finite number) sends none and logs a warning |
 | `AGENTAUS_FINISH_GATE` | `true` | Before a turn ends on prose, re-ask once when a file the request named does not exist, code was edited and nothing ran since, or the last test run still failed |
-| `AGENTAUS_FINISH_CHECKLIST` | `false` | Also re-ask once to check the work against the request's numbered items and named spec. Off: on solved tasks it cost 1.6-3.7 min and changed no score |
-| `AGENTAUS_DELIVERABLE_NUDGE_CALLS` | `0` | After this many tool calls without the requested file written, say so in the system prompt. Off by default, because the write-now note already does |
 | `AGENTAUS_REWRITE_NUDGE` | `true` | Once a turn has written a large file, ask for `Edit`s to it rather than whole-file rewrites |
 | `AGENTAUS_NAME_CHECK` | `true` | After an edit to a `.py` file, say in its result which names it left undefined in the functions it touched, until they are defined |
 | `AGENTAUS_READ_FIRST` | `true` | Put a `Read` in front of an `Edit`/`Write` that Claude Code would refuse because the file was not read, or changed since |
