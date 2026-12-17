@@ -308,7 +308,7 @@ class ThePlanStreamsLive(unittest.TestCase):
                  "agentaus_thinking", "agentaus_thinking_visible", "agentaus_live_draft",
                  "agentaus_grounding_check", "agentaus_syntax_check", "agentaus_search",
                  "agentaus_web_search", "agentaus_inventory", "agentaus_zoom",
-                 "agentaus_investigate", "agentaus_plan_async")
+                 "agentaus_plan_async")
         self._saved = {n: getattr(settings, n) for n in names}
         # The blocking planner: the one whose plan streams before the answer call.
         settings.agentaus_plan_async = False
@@ -318,8 +318,7 @@ class ThePlanStreamsLive(unittest.TestCase):
         settings.agentaus_thinking = settings.agentaus_thinking_visible = True
         settings.agentaus_live_draft = True
         for n in ("agentaus_grounding_check", "agentaus_syntax_check", "agentaus_search",
-                  "agentaus_web_search", "agentaus_inventory", "agentaus_zoom",
-                  "agentaus_investigate"):
+                  "agentaus_web_search", "agentaus_inventory", "agentaus_zoom"):
             setattr(settings, n, False)
 
     def tearDown(self):

@@ -140,10 +140,6 @@ a call that raised after the figure was built, is a file that is not there.
 """
 
 
-# Kept for callers that want everything regardless of context.
-AGENTAUS_GUIDANCE = CORE_GUIDANCE + TOOL_GUIDANCE
-
-
 # Used for the optional review pass. Asking "what is wrong with this" is a markedly
 # easier question for a smaller model than getting it right first time, which is what
 # makes a second pass worth its latency.
@@ -209,10 +205,6 @@ _WHEN_TO_USE = {
         "Open a citation from a search result and read it in its section. Do this BEFORE "
         "writing from evidence: a search hit proves a fact exists, it does not give you "
         "enough to paraphrase it or to see what it depends on."
-    ),
-    "agentaus_investigate": (
-        "The same as agentaus_search, but from three independent angles, reporting only "
-        "what two of them agreed on. Slower. Use it when being wrong would be expensive."
     ),
     "agentaus_doc_hub": (
         "The big picture: how the codebase fits together, where and how something works "
@@ -1322,23 +1314,6 @@ def declared_verdict(review: str) -> bool | None:
     return None
 
 
-def review_says_ok(review: str) -> bool:
-    """Deterministic reading of a review verdict.
-
-    Kept for the case where no model call is available. `declared_verdict` is the
-    primary path; this is the last-resort fallback.
-    """
-    verdict = declared_verdict(review)
-    if verdict is not None:
-        return verdict
-    if not review:
-        return True
-    cleaned = review.strip().strip("`*_ \t\n.").upper()
-    if cleaned in {"OK", "OK.", "LGTM", "NONE", "NO DEFECTS", "NO ISSUES"}:
-        return True
-    return cleaned.startswith("OK") and len(cleaned) < 40
-
-
 # Phrasings Agentaus uses when it declines to use tools it was given. It is not
 # refusing on policy grounds - it is asserting, wrongly, that it has no filesystem. The
 # tools were on the wire and the working directory was in the prompt.
@@ -1422,8 +1397,9 @@ def could_be_a_refusal(answer: str, *, tools_offered: bool, called_a_tool: bool,
 
 
 def read_turn_verdict(verdict: str) -> str:
-    """"refusal", "stalled" or "answer". Anything unrecognised is an answer, for the same
-    reason as `read_refusal_verdict`: re-asking a good answer is the worse mistake."""
+    """"refusal", "stalled" or "answer". Anything unrecognised is an answer: wrongly
+    re-asking a good answer wastes a round trip and confuses the model, while wrongly
+    accepting a refusal costs one turn the user can simply repeat."""
     word = (verdict or "").strip().upper().lstrip("*`_ ")
     if word.startswith("REFUSAL"):
         return "refusal"
@@ -1651,16 +1627,6 @@ def write_now_note(body: dict, cwd: str | None) -> str:
             "- If the request does not actually ask you to write one of them, ignore it.\n")
 
 
-def read_refusal_verdict(verdict: str) -> bool:
-    """Read the one-word answer. Anything unrecognised is treated as a real answer.
-
-    Deliberately biased that way: wrongly re-asking a good answer wastes a round trip
-    and confuses the model, while wrongly accepting a refusal costs one turn the user
-    can simply repeat.
-    """
-    return (verdict or "").strip().upper().startswith("REFUSAL")
-
-
 REFUSAL_CORRECTION = Template("""\
 <correction>
 That is not true, and it was not the question.
@@ -1694,75 +1660,7 @@ If the task really is complete, reply with the final result instead.
 """)
 
 
-GROUNDING_INSTRUCTION = Template("""\
-An agent answered a question after using tools. Below is what it actually did, what
-each call returned, and what it then said.
-
-<tools_it_actually_ran>
-{ledger}
-</tools_it_actually_ran>
-
-<its_answer>
-{answer}
-</its_answer>
-
-<task>
-Find statements in the answer that the agent could not possibly know from what it ran.
-
-Look for:
-- claims about the CONTENTS of a file it never read
-- comparisons against material it never opened
-- named policies, rules, conventions or standards that appear nowhere in what it ran
-- numbers or counts that contradict each other, or that nothing it ran could produce
-
-A statement is fine if it follows from a tool result, is general knowledge, or is clearly
-offered as a suggestion rather than a finding.
-
-A value a command computed and printed is SUPPORTED by that command having run. Do not
-ask for a figure to be re-derived, re-read or cited from somewhere else: the run is the
-evidence. Only flag a number that CONTRADICTS an output shown below, or that no call
-made could have produced. An output may be excerpted - a value consistent with what a
-command of that kind returns is supported, not unsupported.
-
-That the agent wrote or edited a file - a Write or Edit call, or a command that created
-it - is SUPPORTED by that call: do not flag "I wrote response.md" as unread. The facts
-written INTO the file still need support like any other claim. Results reported back by
-a background workflow are SUPPORTED in the same way as a tool result.
-</task>
-
-<output_format>
-If everything checks out, reply with exactly: GROUNDED
-
-Otherwise reply with GAPS on the first line, then one line per unsupported statement:
-the claim, then what would have been needed to make it. Nothing else.
-</output_format>
-""")
-
-
-STRIP_UNGROUNDED_INSTRUCTION = Template("""\
-Your answer below contains statements you had no basis for. They are listed after it.
-
-<your_answer>
-{answer}
-</your_answer>
-
-<unsupported>
-{gaps}
-</unsupported>
-
-<task>
-Reissue the answer with each unsupported statement either removed, or rewritten as the
-open question it actually is - "the repo may contain X; I did not read it" rather than a
-claim about X.
-
-Change nothing else. Keep every grounded statement, its wording, and the structure and
-formatting of the original. Do not add new material, do not apologise, and do not mention
-this correction.
-</task>
-""")
-
-
-# The check and the rewrite in one call (AGENTAUS_GROUNDING_ONE_PASS). Two calls cost two
+# The check and the rewrite in one call. Two calls (a verdict, then a rewrite) cost two
 # round trips whenever the check finds something - half of all agent turns in the benchmark
 # (15 of 30 runs), 10-27 s for the second call alone.
 GROUNDING_ONE_PASS_INSTRUCTION = Template("""\
@@ -1816,28 +1714,15 @@ original. Do not add new material, do not apologise, and do not mention this che
 def grounding_revision(reply: str) -> str:
     """The reissued answer from a one-pass grounding reply, or "" to keep the original.
 
-    As with `grounding_verdict`, anything that does not follow the format keeps the answer.
+    Anything that does not follow the format keeps the answer: a check that cannot be
+    read must not be allowed to rewrite an answer, because rewriting a good answer is the
+    more expensive mistake.
     """
     text = (reply or "").strip()
     first, _, rest = text.partition("\n")
     if first.strip().strip("*#: ").upper() != "REVISED":
         return ""
     return rest.strip()
-
-
-def grounding_verdict(reply: str) -> str:
-    """The listed gaps, or "" when the answer was found grounded.
-
-    Anything unparseable counts as grounded: a check that cannot be read must not be
-    allowed to rewrite an answer, because rewriting a good answer is the more expensive
-    mistake.
-    """
-    text = (reply or "").strip()
-    if not text or text.upper().startswith("GROUNDED"):
-        return ""
-    if not text.upper().startswith("GAPS"):
-        return ""
-    return "\n".join(text.splitlines()[1:]).strip()
 
 
 def worth_grounding_check(body: dict, answer: str, *, min_chars: int = 400) -> bool:

@@ -52,7 +52,8 @@ is switched off: with `AGENTAUS_ZOOM=false` the model would still be told to cal
 `agentaus_zoom`, invent it, and spend a correction round being told it does not exist —
 the bridge teaching its own upstream a tool the bridge had removed.
 
-Verified on the live bridge with both flags off:
+Verified on the live bridge with both flags off (`AGENTAUS_INVESTIGATE` switched off
+`agentaus_investigate`, a bridge tool since removed):
 
 ```
 AGENTAUS_ZOOM=false AGENTAUS_INVESTIGATE=false

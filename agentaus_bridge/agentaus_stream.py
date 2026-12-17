@@ -24,7 +24,6 @@ from . import stall_check
 from . import syntax
 from . import throttle
 from . import tool_handling
-from . import upstream_http
 
 from .augment import (
     CLASSIFY_REFUSAL_INSTRUCTION,
@@ -212,187 +211,137 @@ async def _unguarded_event_stream(
                 "retry" if failed_once and request_kind == "normal" else request_kind)
 
             try:
-                if payload.get("stream"):
-                    async with _watching_for_stall("upstream stream"):
-                        opening = client.stream("POST", settings.agentaus_url,
-                                                json=_on_the_wire(payload),
-                                                headers=_agentaus_headers())
-                        box: dict = {}
-                        # Waiting for the first byte - the throttle's queue, then up to 125 s
-                        # before a 524 - is the long silence the heartbeat is for.
-                        async for beat in _waiting(opening.__aenter__(), builder, box):
-                            yield beat
-                        upstream = box["value"]
-                        try:
-                            if upstream.status_code >= 400:
-                                detail = (await upstream.aread()).decode("utf-8", "replace")[:500]
-                                rlog(logging.WARNING,
-                                     "agentaus rejected the streamed request: HTTP %d %s",
-                                     upstream.status_code, detail)
-                                if (
-                                    _is_over_length(detail)
-                                    and refit is not None
-                                    and fit_attempt < settings.agentaus_fit_attempts
-                                ):
-                                    # Nothing has been emitted yet, so the request can be
-                                    # recompacted and replayed invisibly.
-                                    _learn_limit_from(detail)
-                                    fit_attempt += 1
-                                    fit_scale *= settings.agentaus_fit_shrink
-                                    payload = await refit(fit_scale)
-                                    retry_reason = f"prompt too long, refitting to {fit_scale:.0%}"
-                                elif upstream.status_code in _RETRYABLE_STATUS and giving_up():
-                                    # A time-up turn, or an agent now past its limit: the same
-                                    # prompt would fail the same way. See throttle.REQUEST_KIND.
-                                    rlog(logging.WARNING, "HTTP %d on a graph agent past its "
-                                         "limit; not replaying it", upstream.status_code)
-                                    for piece in time_up_answer():
-                                        yield piece
-                                    return
-                                elif (
-                                    upstream.status_code in _RETRYABLE_STATUS
-                                    and attempt < settings.max_retries
-                                ):
-                                    failed_once = True
-                                    retry_reason = f"HTTP {upstream.status_code}"
-                                else:
-                                    yield builder.error(
-                                        f"Agentaus returned HTTP {upstream.status_code}: {detail}",
-                                        _error_type_for_status(upstream.status_code),
-                                    )
-                                    yield builder.finish("stop", None)
-                                    return
-                            else:
-                                async for kind, line in _lines_beating(upstream, builder):
-                                    if kind == "beat":
-                                        yield line
-                                        continue
-                                    line = line.strip()
-                                    if not line or not line.startswith("data:"):
-                                        continue
-                                    data = line[5:].strip()
-                                    if data == "[DONE]":
-                                        break
-                                    try:
-                                        chunk = json.loads(data)
-                                    except json.JSONDecodeError:
-                                        continue
-
-                                    # Agentaus reports some failures - an over-length
-                                    # prompt among them - as HTTP 200 with an error object
-                                    # inside the SSE body. Nothing here has "choices", so
-                                    # without this branch the error is skipped and the turn
-                                    # ends as an empty, successful-looking message.
-                                    if isinstance(chunk.get("error"), dict):
-                                        message = str(chunk["error"].get("message") or "")
-                                        # Nothing final has reached the client yet, so both
-                                        # of these can be replayed invisibly.
-                                        if not emitted and _is_transient(message) and giving_up():
-                                            for piece in time_up_answer():
-                                                yield piece
-                                            return
-                                        if (not emitted and _is_transient(message)
-                                                and attempt < settings.max_retries):
-                                            rlog(logging.WARNING, "agentaus in-band transient "
-                                                 "error, retrying: %s", message[:200])
-                                            failed_once = True
-                                            retry_reason = f"upstream dropped ({message[:60]})"
-                                            break
-                                        if (not emitted and _is_over_length(message)
-                                                and refit is not None
-                                                and fit_attempt < settings.agentaus_fit_attempts):
-                                            _learn_limit_from(message)
-                                            fit_attempt += 1
-                                            fit_scale *= settings.agentaus_fit_shrink
-                                            payload = await refit(fit_scale)
-                                            retry_reason = (f"prompt too long (in-band), "
-                                                            f"refitting to {fit_scale:.0%}")
-                                            break
-                                        yield builder.error(
-                                            _agentaus_error_text(chunk["error"]),
-                                            chunk["error"].get("type") or "api_error",
-                                        )
-                                        yield builder.finish("stop", None)
-                                        rlog(logging.WARNING, 
-                                            "agentaus in-band error: %s",
-                                            _agentaus_error_text(chunk["error"]),
-                                        )
-                                        return
-
-                                    for choice in chunk.get("choices") or []:
-                                        delta = choice.get("delta") or {}
-                                        text = delta.get("content")
-                                        if text:
-                                            said.append(text)
-                                            if buffering:
-                                                # Held back rather than streamed: an answer
-                                                # already on screen cannot be revised. Its
-                                                # tokens are still shown live, as a draft.
-                                                pending.append(text)
-                                                live_bytes = draft(text)
-                                                if live_bytes:
-                                                    yield live_bytes
-                                            else:
-                                                emitted = True
-                                                yield builder.text(text)
-                                        if delta.get("tool_calls"):
-                                            emitted = True
-                                            accumulator.add(delta["tool_calls"])
-                                        if choice.get("finish_reason"):
-                                            finish_reason = choice["finish_reason"]
-                                    if chunk.get("usage"):
-                                        usage = chunk["usage"]
-                        finally:
-                            await opening.__aexit__(None, None, None)
-                else:
-                    box = {}
-                    async for beat in _waiting(upstream_http._post_with_retry(
-                        client,
-                        settings.agentaus_url,
-                        json_body=_on_the_wire({**payload, "stream": False}),
-                        headers=_agentaus_headers(),
-                        kind=request_kind,
-                        give_up=stop_retrying,
-                    ), builder, box):
+                async with _watching_for_stall("upstream stream"):
+                    opening = client.stream("POST", settings.agentaus_url,
+                                            json=_on_the_wire({**payload, "stream": True}),
+                                            headers=_agentaus_headers())
+                    box: dict = {}
+                    # Waiting for the first byte - the throttle's queue, then up to 125 s
+                    # before a 524 - is the long silence the heartbeat is for.
+                    async for beat in _waiting(opening.__aenter__(), builder, box):
                         yield beat
                     upstream = box["value"]
-                    if upstream.status_code >= 400 and (
-                            upstream.status_code in _RETRYABLE_STATUS and giving_up()):
-                        for piece in time_up_answer():
-                            yield piece
-                        return
-                    if upstream.status_code >= 400:
-                        yield builder.error(
-                            f"Agentaus returned HTTP {upstream.status_code}: {upstream.text[:500]}",
-                            _error_type_for_status(upstream.status_code),
-                        )
-                        yield builder.finish("stop", None)
-                        return
-                    data = upstream.json()
-                    if isinstance(data.get("error"), dict):
-                        yield builder.error(
-                            _agentaus_error_text(data["error"]),
-                            data["error"].get("type") or "api_error",
-                        )
-                        yield builder.finish("stop", None)
-                        return
-                    choice = (data.get("choices") or [{}])[0]
-                    message = choice.get("message") or {}
-                    if message.get("content"):
-                        said.append(message["content"])
-                        if buffering:
-                            pending.append(message["content"])
-                            live_bytes = draft(message["content"])
-                            if live_bytes:
-                                yield live_bytes
+                    try:
+                        if upstream.status_code >= 400:
+                            detail = (await upstream.aread()).decode("utf-8", "replace")[:500]
+                            rlog(logging.WARNING,
+                                 "agentaus rejected the streamed request: HTTP %d %s",
+                                 upstream.status_code, detail)
+                            if (
+                                _is_over_length(detail)
+                                and refit is not None
+                                and fit_attempt < settings.agentaus_fit_attempts
+                            ):
+                                # Nothing has been emitted yet, so the request can be
+                                # recompacted and replayed invisibly.
+                                _learn_limit_from(detail)
+                                fit_attempt += 1
+                                fit_scale *= settings.agentaus_fit_shrink
+                                payload = await refit(fit_scale)
+                                retry_reason = f"prompt too long, refitting to {fit_scale:.0%}"
+                            elif upstream.status_code in _RETRYABLE_STATUS and giving_up():
+                                # A time-up turn, or an agent now past its limit: the same
+                                # prompt would fail the same way. See throttle.REQUEST_KIND.
+                                rlog(logging.WARNING, "HTTP %d on a graph agent past its "
+                                     "limit; not replaying it", upstream.status_code)
+                                for piece in time_up_answer():
+                                    yield piece
+                                return
+                            elif (
+                                upstream.status_code in _RETRYABLE_STATUS
+                                and attempt < settings.max_retries
+                            ):
+                                failed_once = True
+                                retry_reason = f"HTTP {upstream.status_code}"
+                            else:
+                                yield builder.error(
+                                    f"Agentaus returned HTTP {upstream.status_code}: {detail}",
+                                    _error_type_for_status(upstream.status_code),
+                                )
+                                yield builder.finish("stop", None)
+                                return
                         else:
-                            emitted = True
-                            yield builder.text(message["content"])
-                    accumulator.add(
-                        [{"index": i, **call} for i, call in enumerate(message.get("tool_calls") or [])]
-                    )
-                    finish_reason = choice.get("finish_reason")
-                    usage = data.get("usage")
+                            async for kind, line in _lines_beating(upstream, builder):
+                                if kind == "beat":
+                                    yield line
+                                    continue
+                                line = line.strip()
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                data = line[5:].strip()
+                                if data == "[DONE]":
+                                    break
+                                try:
+                                    chunk = json.loads(data)
+                                except json.JSONDecodeError:
+                                    continue
+
+                                # Agentaus reports some failures - an over-length
+                                # prompt among them - as HTTP 200 with an error object
+                                # inside the SSE body. Nothing here has "choices", so
+                                # without this branch the error is skipped and the turn
+                                # ends as an empty, successful-looking message.
+                                if isinstance(chunk.get("error"), dict):
+                                    message = str(chunk["error"].get("message") or "")
+                                    # Nothing final has reached the client yet, so both
+                                    # of these can be replayed invisibly.
+                                    if not emitted and _is_transient(message) and giving_up():
+                                        for piece in time_up_answer():
+                                            yield piece
+                                        return
+                                    if (not emitted and _is_transient(message)
+                                            and attempt < settings.max_retries):
+                                        rlog(logging.WARNING, "agentaus in-band transient "
+                                             "error, retrying: %s", message[:200])
+                                        failed_once = True
+                                        retry_reason = f"upstream dropped ({message[:60]})"
+                                        break
+                                    if (not emitted and _is_over_length(message)
+                                            and refit is not None
+                                            and fit_attempt < settings.agentaus_fit_attempts):
+                                        _learn_limit_from(message)
+                                        fit_attempt += 1
+                                        fit_scale *= settings.agentaus_fit_shrink
+                                        payload = await refit(fit_scale)
+                                        retry_reason = (f"prompt too long (in-band), "
+                                                        f"refitting to {fit_scale:.0%}")
+                                        break
+                                    yield builder.error(
+                                        _agentaus_error_text(chunk["error"]),
+                                        chunk["error"].get("type") or "api_error",
+                                    )
+                                    yield builder.finish("stop", None)
+                                    rlog(logging.WARNING, 
+                                        "agentaus in-band error: %s",
+                                        _agentaus_error_text(chunk["error"]),
+                                    )
+                                    return
+
+                                for choice in chunk.get("choices") or []:
+                                    delta = choice.get("delta") or {}
+                                    text = delta.get("content")
+                                    if text:
+                                        said.append(text)
+                                        if buffering:
+                                            # Held back rather than streamed: an answer
+                                            # already on screen cannot be revised. Its
+                                            # tokens are still shown live, as a draft.
+                                            pending.append(text)
+                                            live_bytes = draft(text)
+                                            if live_bytes:
+                                                yield live_bytes
+                                        else:
+                                            emitted = True
+                                            yield builder.text(text)
+                                    if delta.get("tool_calls"):
+                                        emitted = True
+                                        accumulator.add(delta["tool_calls"])
+                                    if choice.get("finish_reason"):
+                                        finish_reason = choice["finish_reason"]
+                                if chunk.get("usage"):
+                                    usage = chunk["usage"]
+                    finally:
+                        await opening.__aexit__(None, None, None)
 
             except httpx.HTTPError as exc:
                 if not emitted and _is_retryable_exception(exc) and giving_up():
@@ -487,6 +436,7 @@ async def _unguarded_event_stream(
             rlog(logging.WARNING, "forwarding %d malformed tool call(s) - out of rounds",
                  len(broken))
             # A repeat is never forwarded: running it again is the loop being stopped.
+            before = theirs
             theirs, dropped = repeat_guard.drop_repeats(theirs, broken)
             if dropped:
                 rlog(logging.WARNING, "repeat guard: dropped %d repeated tool call(s) - out of "
@@ -499,9 +449,7 @@ async def _unguarded_event_stream(
                         repeat_retried = True
                         rlog(logging.WARNING, "repeat guard: re-asking once with a fresh "
                              "instruction that names the dropped call(s)")
-                        dropped_names = ", ".join(
-                            f"{c.get('name')}({json.dumps(c.get('input'), sort_keys=True)[:120]})"
-                            for c in theirs) or "the repeated call"
+                        dropped_names = repeat_guard.dropped_names(before, theirs)
                         payload = _with_tool_results(
                             payload,
                             [{"id": "repeat_continue", "name": "_repeat_continue",
@@ -658,7 +606,7 @@ async def _unguarded_event_stream(
 
         # The turn is about to end on prose. Structural checks, no model call to decide:
         # a requested file that does not exist, code changed and never run since, a test
-        # run that still fails, or (once) the request's own checklist. See finish.py.
+        # run that still fails. See finish.py.
         if (settings.agentaus_finish_gate and buffering and not mine and not theirs
                 and corrections < settings.agentaus_correction_rounds
                 and payload.get("tools") and not is_subagent_turn(original)
@@ -668,7 +616,7 @@ async def _unguarded_event_stream(
                 gate_kind, gate_text, gate_force = finish.finish_gate(
                     _stall_key(received), _original_request(received),
                     list(received.get("messages") or []), working_directory_of(received),
-                    can_run="Bash" in known, checklist_on=settings.agentaus_finish_checklist)
+                    can_run="Bash" in known)
             except Exception as exc:  # noqa: BLE001 - a check must never break a turn
                 rlog(logging.WARNING, "finish gate failed (%s); forwarding the answer", exc)
                 gate_kind = ""
@@ -680,7 +628,6 @@ async def _unguarded_event_stream(
                     "deliverable": "the requested file has not been written",
                     "unverified": "the changed code has not been run",
                     "failed": "the last test run still fails",
-                    "checklist": "checking the work against the request",
                 }.get(gate_kind, gate_kind))
                 payload = {**payload, "messages": list(payload.get("messages") or []) + [
                     {"role": "assistant", "content": "".join(pending)[:2000] or "Done."},

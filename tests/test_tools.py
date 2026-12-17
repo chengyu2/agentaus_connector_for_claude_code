@@ -274,17 +274,6 @@ class TestWhatItRefusesToRead(unittest.TestCase):
         self.assertIn("two", inside)
         self.assertIn("outside the session's working directory", outside)
 
-    def test_empty_roots_refuse_investigate_outside_the_working_directory(self):
-        """One refusal up front, not three searches that each discover it."""
-        call = responder()
-        with _Tree({"a.py": "x = 1\n"}) as tree, \
-                _Tree({"b.py": "y = 2\n"}) as sibling:
-            out = run(tools.run_investigate("where is y", sibling.path, call,
-                                            default_path=tree.path))
-        self.assertIn("outside the session's working directory", out)
-        self.assertEqual([p for p in call.seen if "<excerpt file=" in p], [],
-                         "it searched the outside tree anyway")
-
     def test_the_process_cwd_is_the_fallback_when_no_request_named_one(self):
         tree_dir = tempfile.mkdtemp()
         with open(os.path.join(tree_dir, "a.py"), "w") as fh:

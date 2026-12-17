@@ -1,7 +1,7 @@
 """Where the bridge's own file reads may go.
 
-agentaus_search, agentaus_inventory, agentaus_investigate and agentaus_zoom read files without
-Claude Code's permission prompts, so they are confined to the session's working directory (or
+agentaus_search, agentaus_inventory and agentaus_zoom read files without Claude Code's
+permission prompts, so they are confined to the session's working directory (or
 AGENTAUS_SEARCH_ROOTS). These tests cover the ways that boundary was wrong after it was
 introduced: a symlink inside the project leading out of it, a working directory with a space
 in it cut short at the space, and a native Windows working directory not recognised at all.
@@ -87,12 +87,6 @@ class ASymlinkCannotLeadOut(unittest.TestCase):
         self.assertIn("a.py", out)
         self.assertNotIn("notes.txt", out)
         self.assertNotIn("hunter2-outside", out)
-
-    def test_investigate_does_not_read_a_link_out_of_the_project(self):
-        call = responder()
-        run(tools.run_investigate("where is the rotation token", self.proj, call,
-                                  default_path=self.proj))
-        self.assertEqual(self.leaked(call), [])
 
     def test_zoom_refuses_a_link_out_of_the_project(self):
         out = run(tools.run_zoom(os.path.join(self.proj, "notes.txt"), 1, 1,

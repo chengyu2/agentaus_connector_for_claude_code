@@ -51,10 +51,10 @@ Doc Hub REST calls share four slots.
 
 **Readiness comes from each instance's `status`, never from the stats.** Measured on
 17 Dec 2026: uploads sat in `pending` for 12-14 minutes, until a batch picked them up, then
-moved to `processing`. Meanwhile `GET /datasets/{id}/stats` and the dataset's
-`total_instances` stayed at 0. So the bridge polls the instance list every two minutes until
-every upload has finished or failed, or `AGENTAUS_DOC_HUB_INGEST_TIMEOUT_MINUTES` (default
-60) has passed.
+moved to `processing`. Three small probe files took 19, 35 and 36 minutes from upload to
+`completed`. Meanwhile `GET /datasets/{id}/stats` and the dataset's `total_instances` stayed
+at 0. So the bridge polls the instance list every two minutes until every upload has
+finished or failed, or `AGENTAUS_DOC_HUB_INGEST_TIMEOUT_MINUTES` (default 120) has passed.
 
 ## The tool: `agentaus_doc_hub`
 
@@ -67,7 +67,9 @@ other tool**. Measured in govbot (9 Dec 2026): next to a function tool, the serv
 retrieval. The system prompt is Markdown. It asks for a short answer with `path:line`
 citations from the retrieved text only, and it says there is no API or token limit. The call
 goes through `gate.hold` and the app client, so it queues behind the same adaptive upstream
-limit as every other Agentaus call. It takes about 10 s and ~25k prompt tokens. The answer is
+limit as every other Agentaus call. Measured once the probe files had completed: a
+search-only call answered correctly, with the exact selectors, in 6.4-9.9 s at ~13k prompt
+tokens (govbot measured ~25k on larger datasets). The answer is
 cut at 4,000 characters, behind a line that says what was searched and how much is still
 ingesting.
 
@@ -88,14 +90,14 @@ overview in every role's prompt under `## Codebase overview (Doc Hub)`.
 
 ## Limits
 
-- **It lags.** The first ingest of a codebase takes 15 minutes or more. Edits since the last
+- **It lags.** The first ingest of a codebase takes 20-40 minutes or more. Edits since the last
   re-sync (up to 30 minutes by default), and edits still ingesting, are not in the answers.
   The tool says so, and asks the agent to `Read` the cited lines before relying on them.
 - **The main checkout only.** Helpers in linked worktrees search the main checkout's index, so
   they do not see their own branch's changes.
 - **Failover.** When `AGENTAUS_FALLBACK_BASE_URL` is set and a session fails over, its search
   goes to a server that does not hold the datasets, and finds nothing.
-- **Cost.** Each search costs ~25k prompt tokens. The Agentaus API has no usage limit, so this
+- **Cost.** Each search costs ~13-25k prompt tokens. The Agentaus API has no usage limit, so this
   is a latency cost, not a budget cost.
 - **Off by default in tests and scripts.** The server turns Doc Hub on at start-up
   (`doc_hub.arm`). Code that only imports the bridge never syncs and never reads the state.

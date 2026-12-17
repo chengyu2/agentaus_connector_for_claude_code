@@ -24,7 +24,7 @@ import stub_server  # noqa: E402
 from agentaus_bridge import agentaus_turn, plans, server, tail_notes  # noqa: E402
 from agentaus_bridge import augment  # noqa: E402
 from agentaus_bridge.augment import WRITE_NOW_AFTER_CALLS, guidance_for  # noqa: E402
-from agentaus_bridge.config import Settings, settings  # noqa: E402
+from agentaus_bridge.config import settings  # noqa: E402
 
 PAYLOADS: list[dict] = []
 
@@ -120,18 +120,11 @@ class WriteNowNote(unittest.TestCase):
             self.assertNotIn("WRITE-NOW-MARK", guidance_for(body, write_now=False))
 
 
-class Defaults(unittest.TestCase):
-    def test_defaults(self):
-        fresh = Settings()
-        self.assertTrue(fresh.agentaus_stable_prefix)
-        self.assertEqual(fresh.agentaus_plan_wait_seconds, 10.0)
-
-
 class ConsecutiveCallsShareTheirPrefix(unittest.TestCase):
     NAMES = ("agentaus_base_url", "agentaus_api_key", "agentaus_self_review",
              "agentaus_thinking", "agentaus_grounding_check", "agentaus_syntax_check",
              "agentaus_search", "agentaus_web_search", "agentaus_inventory", "agentaus_zoom",
-             "agentaus_investigate", "agentaus_correction_rounds", "agentaus_finish_gate",
+             "agentaus_correction_rounds", "agentaus_finish_gate",
              "agentaus_stable_prefix", "agentaus_tool_ledger")
 
     @classmethod
@@ -148,7 +141,7 @@ class ConsecutiveCallsShareTheirPrefix(unittest.TestCase):
         settings.agentaus_api_key = "test-key"
         for n in ("agentaus_self_review", "agentaus_grounding_check", "agentaus_syntax_check",
                   "agentaus_search", "agentaus_web_search", "agentaus_inventory",
-                  "agentaus_zoom", "agentaus_investigate", "agentaus_thinking",
+                  "agentaus_zoom", "agentaus_thinking",
                   "agentaus_finish_gate"):
             setattr(settings, n, False)
         settings.agentaus_correction_rounds = 0

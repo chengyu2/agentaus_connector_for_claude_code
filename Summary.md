@@ -50,8 +50,7 @@ compensation where there's no gap only adds latency and noise.
 - **Search that reads by meaning** (`agentaus_search`) — finds answers even when the
   question shares no words with the answer. It expands the question into likely code
   terms, shortlists files, aims at likely sections, then reads the promising chunks in
-  parallel. `agentaus_zoom` opens a quoted passage verbatim so it can quote properly, and
-  `agentaus_investigate` checks three different angles and only trusts what two agree on.
+  parallel. `agentaus_zoom` opens a quoted passage verbatim so it can quote properly.
 - **Documents it can actually read** — `.docx`/`.xlsx`/`.pptx` via LibreOffice (tables
   kept as rows with ` | ` between cells), PDFs via a ladder of extractors (best text first,
   then OCR for scans).
@@ -75,7 +74,7 @@ compensation where there's no gap only adds latency and noise.
 | `translate.py` + `tokens.py` | Convert Anthropic ↔ OpenAI messages; count tokens and calibrate against how many Agentaus actually charges (it's a fixed ~2,400-token overhead, not a ratio). |
 | `augment.py` | The "brain" — all the guidance, planning, review, grounding, refusal-catching, skill injection, tool-budget trimming. |
 | `compact.py` | Conversation summariser so long sessions fit the window; cached so it costs once per boundary move, not every turn. The summary runs in the background and is cached chunk by chunk, so a slow one is never thrown away. A turn waits for it at most `AGENTAUS_COMPACT_GRACE` (20 s) while the conversation still fits whole (then goes uncompacted), else `AGENTAUS_COMPACT_TIMEOUT` (180 s) before trimming. |
-| `tools.py` | The bridge's own tools (`agentaus_search`, `agentaus_zoom`, `agentaus_investigate`, `agentaus_web_search`, `agentaus_inventory`). |
+| `tools.py` | The bridge's own tools (`agentaus_search`, `agentaus_zoom`, `agentaus_web_search`, `agentaus_inventory`). |
 | `server.py` | The HTTP surface: startup, health, the model list, and routing each request to Agentaus or to Anthropic. |
 | `agentaus_turn.py` + `agentaus_stream.py` | One Agentaus turn, buffered or streamed. Their helpers: `upstream_http.py` (retries), `context_window.py` (fitting the window), `helper_calls.py` (planning, review, grounding), `tool_handling.py`, `graph_turn.py`, `stall_check.py`, `stream_delivery.py`, `passthrough.py`, `request_log.py`, `bridge_responses.py`, `conversation_text.py`. |
 | `status.py` + `notify.py` | health dashboard. `status.py` is the "single source of truth for what is wrong right now": Incident records for rate-limits (429), quota (402), rejected keys (401/403), connection loss and slow upstream (504/520/522/524); `notify.py` turns hard incidents into Windows desktop toasts immediately and soft ones once they have lasted `AGENTAUS_NOTIFY_AFTER_S`. The in-chat "Still waiting for Agentaus (Ns)" heartbeat and the `/status` page are always on; toasts are Windows-only. |

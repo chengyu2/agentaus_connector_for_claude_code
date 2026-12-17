@@ -126,11 +126,11 @@ goes to the repository's reports dataset, so it survives compaction.
 
 The main loop, its `Agent` helpers and the ultracode graph agents all get one tool for it,
 `agentaus_doc_hub` (a `question`, and a `scope` of `code`, `pages`, `reports` or `all`). Graph
-agents get no other bridge tool. A search is one model call: about 10 s and 25k prompt tokens.
+agents get no other bridge tool. A search is one model call: about 6-10 s and 13-25k prompt tokens.
 Graph agents also see a codebase overview in their prompt, once one has been computed.
 
-Expect a delay before any of it answers. Uploads waited 12-14 minutes in `pending` when
-measured. Until something is indexed, the tool says so in one line and points to
+Expect a delay before any of it answers. Small files took 19-36 minutes from upload to
+`completed` when measured, about 13 of them in `pending`. Until something is indexed, the tool says so in one line and points to
 `agentaus_search` and `Read`. Re-syncs run at most every `AGENTAUS_DOC_HUB_RESYNC_MINUTES`,
 so edits from the last half hour may be missing from answers. A session inside a linked
 worktree (`.claude/worktrees/...`) searches its main checkout's dataset and does not sync it.
@@ -142,8 +142,8 @@ A Doc Hub outage only writes a `doc hub: ...` warning to the log. Details:
 On an Agentaus turn, the multi-agent `Workflow` script the model writes is replaced by an
 agent graph the bridge runs itself (`AGENTAUS_WORKFLOW_GRAPH`, on by default). Expect a
 long, expensive turn: measured runs started 12-53 agents and took 10-80 minutes.
-`AGENTAUS_GRAPH_KIND`, `AGENTAUS_GRAPH_WIDTH` and `AGENTAUS_GRAPH_FOR_CODE` tune it; see
-the [configuration reference](configuration.md). Claude Code's own
+`AGENTAUS_GRAPH_WIDTH` sets how many of its agents run at once; see the
+[configuration reference](configuration.md). Claude Code's own
 `CLAUDE_CODE_WORKFLOW_MAX_CONCURRENT_AGENTS` caps how many workflow agents run at once, and
 driving ultracode from `claude -p` needs `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` so the
 headless run waits for the result. Why it works this way, and what it measured:

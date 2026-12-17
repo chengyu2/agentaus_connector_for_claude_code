@@ -90,14 +90,6 @@ class Settings:
     system_prompt_overwrite: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SYSTEM_PROMPT_OVERWRITE", True)
     )
-    # Ask Agentaus to stream - for every call, whether or not the client asked for a stream:
-    # a buffered client turn is assembled from the upstream stream. Measured (d13/d14 slumps):
-    # buffered calls got 524 about 76 times in 109, streamed ones 7 in 38 over the same
-    # windows, and d12 streamed successes ran up to 263 s - so the stream is not one buffered
-    # chunk, whatever it once was.
-    upstream_stream: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_UPSTREAM_STREAM", True)
-    )
     # The longest an Agentaus stream may go without sending a byte, once its headers have
     # arrived, before the call is treated as a dead connection (a retryable read timeout) and
     # its slot freed. Streaming helpers were turned off once because a stalled stream held its
@@ -366,7 +358,7 @@ class Settings:
     # Enable it once the timeout below has been exercised under load.
     # On by default now that every Agentaus stream has an idle bound
     # (AGENTAUS_STREAM_IDLE_S): a silent socket is freed after 120 s instead of the read
-    # timeout, and buffered calls were the ones that drew 524s (see upstream_stream).
+    # timeout, and buffered calls were the ones that drew 524s.
     agentaus_stream_helpers: bool = field(
         default_factory=lambda: _bool("AGENTAUS_STREAM_HELPERS", True)
     )
@@ -481,12 +473,6 @@ class Settings:
     # all, and the tool costs one short schema.
     agentaus_web_search: bool = field(
         default_factory=lambda: _bool("AGENTAUS_WEB_SEARCH", True)
-    )
-    # Multi-angle investigation: three independent searches, and only what two of them
-    # agreed on is reported as established. Slower than one search, so it is offered as
-    # a separate tool rather than made the default.
-    agentaus_investigate: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_INVESTIGATE", not _DIET)
     )
     # Zoom: read a cited passage in context. A search quotes enough to prove a fact is
     # there, not enough to paraphrase it accurately - so a model working from search
@@ -723,7 +709,7 @@ class Settings:
         default_factory=lambda: _int("AGENTAUS_SEARCH_MAX_FILES", 5000)
     )
     # Wall-clock ceiling on ONE bridge-executed tool call (search, inventory, zoom,
-    # investigate, web search). Measured tools run 8s median and 256s at worst; this is
+    # web search). Measured tools run 8s median and 256s at worst; this is
     # set well above that so it only fires on a runaway. When it fires the model gets a
     # tool result saying so, and the turn carries on. 0 disables.
     agentaus_tool_timeout_seconds: float = field(
@@ -766,23 +752,10 @@ class Settings:
 
     # --- Finishing the job (finish.py) -------------------------------------------------
     # Before a main-loop turn ends on prose: re-ask when a requested file does not exist,
-    # code was changed and nothing ran since, the last test run still failed, or - once -
-    # to check the work against the request's own enumerated items and named spec.
+    # code was changed and nothing ran since, or the last test run still failed.
     # Structural checks, so no model call to decide; one call only when one fires.
     agentaus_finish_gate: bool = field(
         default_factory=lambda: _bool("AGENTAUS_FINISH_GATE", True)
-    )
-    # The checklist re-ask is off by default: measured on three hard tasks already solved,
-    # it added 1.6-3.7 min each (2-5 more requests) and changed no score.
-    agentaus_finish_checklist: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_FINISH_CHECKLIST", False)
-    )
-    # After this many tool calls in a turn without writing a file the request asked for,
-    # the system prompt says to write it now. 0 turns it off - the default, because
-    # augment.write_now_note already says the same after WRITE_NOW_AFTER_CALLS calls, and
-    # two notes saying it would only add weight.
-    agentaus_deliverable_nudge_calls: int = field(
-        default_factory=lambda: _int("AGENTAUS_DELIVERABLE_NUDGE_CALLS", 0)
     )
     # Once the turn has written a large file, the system prompt asks for Edits to it
     # rather than whole-file rewrites (each one minutes of generation on Agentaus).
@@ -851,15 +824,15 @@ class Settings:
     agentaus_skill_routing: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SKILL_ROUTING", not _DIET)
     )
-    # A subagent follows its session: started from an Agentaus session it runs on Agentaus,
-    # from a Claude session on Claude. Off, a subagent goes by the model id Claude Code
-    # gives it - which, for a session on `agentaus`, is a Claude model.
     # Offer the bridge's own skill library (agentaus_bridge/skill_library, adapted from
     # Anthropic's Apache-2.0 plugins) to Agentaus in every project, and answer `Skill`
     # calls for it in the bridge. Claude sessions never see these.
     agentaus_skill_library: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SKILL_LIBRARY", not _DIET)
     )
+    # A subagent follows its session: started from an Agentaus session it runs on Agentaus,
+    # from a Claude session on Claude. Off, a subagent goes by the model id Claude Code
+    # gives it - which, for a session on `agentaus`, is a Claude model.
     agentaus_subagents_follow_session: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SUBAGENTS_FOLLOW_SESSION", True)
     )
@@ -878,27 +851,16 @@ class Settings:
     agentaus_parallel_agents: bool = field(
         default_factory=lambda: _bool("AGENTAUS_PARALLEL_AGENTS", True)
     )
-    # Run one of the bridge's agent graphs in place of the script Agentaus writes for a
-    # `Workflow` call. See agentaus_bridge/graph.py. On by default for the dynamic graph,
-    # on evidence: across five tasks it averaged 0.64 against 0.57 for Agentaus's own
-    # workflow, with its gains on code - two bug-fix tasks from 0.57 to 0.88 and 0.14 to
-    # 0.50. The fixed graph averaged 0.45. See docs/design/ultracode.md.
+    # Run the bridge's agent graph (graphs/dynamic.js) in place of the script Agentaus writes
+    # for a `Workflow` call. See agentaus_bridge/graph.py. On by default, on evidence: across
+    # five tasks it averaged 0.64 against 0.57 for Agentaus's own workflow, with its gains on
+    # code - two bug-fix tasks from 0.57 to 0.88 and 0.14 to 0.50. The fixed graph it
+    # replaced averaged 0.45. See docs/design/ultracode.md.
     agentaus_workflow_graph: bool = field(
         default_factory=lambda: _bool("AGENTAUS_WORKFLOW_GRAPH", True)
     )
     # How many of the graph's agents may run at once. Agentaus starts answering 524s past
     # about eight concurrent sessions, so lower it when several graphs run together.
-    # Run the FIXED graph for tasks that change code too. Off by default, on evidence: on
-    # code it lost to Agentaus's own workflow (ten functions in one file: 0.30-0.50 against
-    # 0.80). The dynamic graph is not restricted - code is where it gains most.
-    # Which graph runs when AGENTAUS_WORKFLOW_GRAPH is on: "dynamic" (planners decide the
-    # shape of the work, in Markdown; graphs/dynamic.js) or "fixed" (graphs/solve.js).
-    agentaus_graph_kind: str = field(
-        default_factory=lambda: os.environ.get("AGENTAUS_GRAPH_KIND", "dynamic").strip().lower() or "dynamic"
-    )
-    agentaus_graph_for_code: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_GRAPH_FOR_CODE", False)
-    )
     agentaus_graph_width: int = field(
         default_factory=lambda: _int("AGENTAUS_GRAPH_WIDTH", 8)
     )
@@ -917,9 +879,8 @@ class Settings:
     agentaus_graph_budget_s: int = field(
         default_factory=lambda: _int("AGENTAUS_GRAPH_BUDGET_S", 2700)
     )
-    # The hard end for the whole graph (args.total_ms), less the session's time already spent
-    # when the bridge knows it. Measured (d13 c1913): stragglers held a graph past the 7,200 s
-    # kill and nothing it had decided reached the project.
+    # The hard end for the whole graph (args.total_ms). Measured (d13 c1913): stragglers held
+    # a graph past the 7,200 s kill and nothing it had decided reached the project.
     agentaus_graph_total_s: int = field(
         default_factory=lambda: _int("AGENTAUS_GRAPH_TOTAL_S", 5400)
     )
@@ -937,13 +898,13 @@ class Settings:
     agentaus_edit_repair: bool = field(
         default_factory=lambda: _bool("AGENTAUS_EDIT_REPAIR", True)
     )
-    # Put a Read ahead of an Edit/Write the client would refuse as unread or changed since
-    # read (see read_first.py).
     # Say in an Edit's result when it left a name undefined in a Python function (see
     # name_check.py).
     agentaus_name_check: bool = field(
         default_factory=lambda: _bool("AGENTAUS_NAME_CHECK", True)
     )
+    # Put a Read ahead of an Edit/Write the client would refuse as unread or changed since
+    # read (see read_first.py).
     agentaus_read_first: bool = field(
         default_factory=lambda: _bool("AGENTAUS_READ_FIRST", True)
     )
@@ -972,15 +933,10 @@ class Settings:
     agentaus_grounding_check: bool = field(
         default_factory=lambda: _bool("AGENTAUS_GROUNDING_CHECK", True)
     )
-    # Check and rewrite in one call: "GROUNDED", or "REVISED" and the reissued answer. False
-    # restores the two-call form (verdict, then a rewrite when it found gaps).
     # Start the answer's grounding check (or review) beside the stall/refusal check instead
     # of after it; cancelled when the verdict sends the turn back to the model.
     agentaus_overlap_checks: bool = field(
         default_factory=lambda: _bool("AGENTAUS_OVERLAP_CHECKS", True)
-    )
-    agentaus_grounding_one_pass: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_GROUNDING_ONE_PASS", True)
     )
     agentaus_self_review: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SELF_REVIEW", True)
@@ -1030,10 +986,11 @@ class Settings:
     agentaus_doc_hub_resync_minutes: float = field(
         default_factory=lambda: _float("AGENTAUS_DOC_HUB_RESYNC_MINUTES", 30.0)
     )
-    # How long to keep polling an upload's ingest. Measured (17 Dec 2026): uploads sat in
-    # `pending` for 12-14 minutes before a batch picked them up.
+    # How long to keep polling an upload's ingest. Measured (17 Dec 2026): three small files
+    # took 19, 35 and 36 minutes from upload to `completed` - about 13 minutes in `pending`
+    # before a batch picked them up, then `processing`. A whole repository takes longer.
     agentaus_doc_hub_ingest_timeout_minutes: float = field(
-        default_factory=lambda: _float("AGENTAUS_DOC_HUB_INGEST_TIMEOUT_MINUTES", 60.0)
+        default_factory=lambda: _float("AGENTAUS_DOC_HUB_INGEST_TIMEOUT_MINUTES", 120.0)
     )
     # Files larger than this are not uploaded: generated or vendored, as a rule.
     agentaus_doc_hub_max_file_kb: int = field(

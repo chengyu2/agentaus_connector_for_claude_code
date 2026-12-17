@@ -19,15 +19,12 @@ from . import upstream_http
 
 from .augment import (
     ADJUDICATE_INSTRUCTION,
-    GROUNDING_INSTRUCTION,
     GROUNDING_ONE_PASS_INSTRUCTION,
     REVIEW_INSTRUCTION,
     REVISE_INSTRUCTION,
-    STRIP_UNGROUNDED_INSTRUCTION,
     awaiting_background,
     declared_verdict,
     grounding_revision,
-    grounding_verdict,
     is_subagent_turn,
     plan_prompt,
     worth_grounding_check,
@@ -381,44 +378,18 @@ async def _check_grounding(
     ) if part)
     if not ran or _too_long_to_rewrite(answer, "grounding check"):
         return answer
-    if settings.agentaus_grounding_one_pass:
-        try:
-            async with gate.hold("grounding check", "background"):
-                reply = await _agentaus_summarise(
-                    client,
-                    GROUNDING_ONE_PASS_INSTRUCTION.format(ledger=ran, answer=answer[:12000]),
-                )
-            revised = grounding_revision(reply)
-            if revised and _revision_usable(answer, revised, reply):
-                rlog(logging.WARNING, "grounding check found unsupported claims (one pass)")
-                rlog(logging.INFO, "stripped ungrounded claims (%d -> %d chars)",
-                     len(answer), len(revised))
-                return revised
-        except Exception as exc:
-            rlog(logging.WARNING, "grounding check failed (%s); keeping the answer", exc)
-        return answer
     try:
         async with gate.hold("grounding check", "background"):
             reply = await _agentaus_summarise(
                 client,
-                GROUNDING_INSTRUCTION.format(ledger=ran, answer=answer[:12000]),
+                GROUNDING_ONE_PASS_INSTRUCTION.format(ledger=ran, answer=answer[:12000]),
             )
-        gaps = grounding_verdict(reply)
-        if not gaps:
-            return answer
-        rlog(logging.WARNING, "grounding check found unsupported claims:\n%s", gaps[:600])
-        async with gate.hold("grounding rewrite", "background"):
-            revised = await _agentaus_summarise(
-                client,
-                STRIP_UNGROUNDED_INSTRUCTION.format(
-                    answer=answer[:12000], gaps=gaps[:4000]
-                ),
-            )
-        if (revised and revised.strip()
-                and _revision_usable(answer, revised.strip(), revised)):
+        revised = grounding_revision(reply)
+        if revised and _revision_usable(answer, revised, reply):
+            rlog(logging.WARNING, "grounding check found unsupported claims (one pass)")
             rlog(logging.INFO, "stripped ungrounded claims (%d -> %d chars)",
                  len(answer), len(revised))
-            return revised.strip()
+            return revised
     except Exception as exc:
         rlog(logging.WARNING, "grounding check failed (%s); keeping the answer", exc)
     return answer

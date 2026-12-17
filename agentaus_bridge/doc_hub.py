@@ -20,14 +20,15 @@ Everything here runs in the background. A request only schedules work (`observe`
 Hub outage only logs a warning. Sync is by hash, the way govbot's `doc_hub.rs` does it: Doc Hub
 cannot replace a file, so a changed one is deleted and uploaded again; a delete that fails waits
 in `pending_delete` for the next sync; a dataset deleted on the server is found again by name or
-made anew. Measured (17 Dec 2026): uploads sat in `pending` for 12-14 minutes before a batch
-picked them up, and the dataset's `stats`/`total_instances` stayed 0 throughout, so readiness is
-read from each instance's own `status`, never from the stats.
+made anew. Measured (17 Dec 2026): small files took 19-36 minutes from upload to `completed`
+(about 13 in `pending` before a batch picked them up, then `processing`), and the dataset's
+`stats`/`total_instances` stayed 0 throughout, so readiness is read from each instance's own
+`status`, never from the stats.
 
 Retrieval is a model call: `POST /chat/completions` with the `agentaus_dataset_search` tool and
 no other tool (next to a function tool the server skips retrieval - measured in govbot). It goes
-through the bridge's gate and the app client, so it queues with every other Agentaus call. About
-10 s and ~25k prompt tokens a search.
+through the bridge's gate and the app client, so it queues with every other Agentaus call.
+Measured: 6.4-9.9 s and ~13k prompt tokens a search on a small dataset (~25k in govbot's).
 """
 
 from __future__ import annotations
@@ -89,7 +90,7 @@ SCHEMA = {
         "and to recall what an earlier helper or agent already found. Then open the cited "
         "lines with Read before you edit or quote them.\n\n"
         "The index is built in the background and lags: edits from the last minutes, and a "
-        "codebase first seen less than about 15 minutes ago, may not be in it yet. For one "
+        "codebase first seen less than about 40 minutes ago, may not be in it yet. For one "
         "exact name or a file you just changed, use Grep, `agentaus_search` or Read."
     ),
     "input_schema": {
@@ -971,8 +972,8 @@ def datasets_for(scope: str, cwd: str | None) -> list:
 def not_ready_line(scope: str) -> str:
     what = {"code": "this codebase", "pages": "captured pages",
             "reports": "helpers' reports"}.get(scope, "this session")
-    return (f"Doc Hub has nothing indexed for {what} yet (the first ingest takes 15 minutes or "
-            f"more). Use `agentaus_search` or Read meanwhile.")
+    return (f"Doc Hub has nothing indexed for {what} yet (the first ingest takes 20-40 minutes "
+            f"or more). Use `agentaus_search` or Read meanwhile.")
 
 
 async def ask(dataset_ids: list, question: str, *, priority: str, label: str,

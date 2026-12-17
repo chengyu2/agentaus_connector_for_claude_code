@@ -1125,10 +1125,10 @@ below are what cut that:
 | Change | Setting | What it saves |
 | --- | --- | --- |
 | Several tool calls in one reply | `AGENTAUS_BATCH_TOOLS` | Agentaus writes parallel tool calls, but its API returns only one and drops the rest. The bridge offers a `run_tools` tool whose argument is a list of calls and hands Claude Code the whole list at once. Reading seven files is one round trip instead of seven: 32% fewer Agentaus calls on the benchmark |
-| A shorter prompt | `AGENTAUS_PROMPT_DIET` | The first request drops from about 13,500 tokens to 8,700: a short operating block replaces the long notes, long descriptions of non-core tools are capped (Bash, Edit, Write, Read, Agent, Skill and the like keep their full manuals, safety rules included), and the skill library listing, skill routing and `agentaus_investigate` are left out. Turn any of them back on by name (`AGENTAUS_SKILL_LIBRARY=true` and so on) |
+| A shorter prompt | `AGENTAUS_PROMPT_DIET` | The first request drops from about 13,500 tokens to 8,700: a short operating block replaces the long notes, long descriptions of non-core tools are capped (Bash, Edit, Write, Read, Agent, Skill and the like keep their full manuals, safety rules included), and the skill library listing and skill routing are left out. Turn any of them back on by name (`AGENTAUS_SKILL_LIBRARY=true` and so on) |
 | A lower temperature | `AGENTAUS_TEMPERATURE` | `0.2`: fewer calls per task, each a little faster. Empty sends none |
 | The planner beside the first call | `AGENTAUS_PLAN_ASYNC` | 23 s per turn that used to come first |
-| One-call grounding check, started beside the stall check | `AGENTAUS_GROUNDING_ONE_PASS`, `AGENTAUS_OVERLAP_CHECKS` | The check and its rewrite were two calls; the syntax fix no longer runs on printed command output, where it cost 11-38 s and could never succeed |
+| One-call grounding check, started beside the stall check | `AGENTAUS_OVERLAP_CHECKS` | The check and its rewrite were two calls; the syntax fix no longer runs on printed command output, where it cost 11-38 s and could never succeed |
 | A short wait after HTTP 429 | `BRIDGE_RATE_LIMIT_MAX_DELAY` | Agentaus limits each tenant's request rate. The outage backoff grew to about 256 s per attempt under it, and every timeout in the benchmark baseline came from that wait. A 429 now waits at most 20 s (between 10 and 20 s, jittered) |
 
 Some changes keep a turn from ending early or wrong, each at no cost unless it fires:
@@ -1192,7 +1192,6 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_SEARCH_MAX_FILES` | `5000` | Ceiling on files one search or inventory walk returns |
 | `AGENTAUS_TOOL_TIMEOUT` | `480` | Wall-clock ceiling on one bridge tool call. `0` disables |
 | `AGENTAUS_TOOL_ROUNDS` | `12` | Rounds of bridge-executed tool calls one turn may run before the answer has to stand |
-| `AGENTAUS_INVESTIGATE` | `true`, `false` under the prompt diet | Three independent searches; a fact must appear in two to be reported as established |
 | `AGENTAUS_ZOOM` | `true` | Open a citation from a search result and read it in its section |
 | `AGENTAUS_DISTILL_RESULTS` | `false` | Condense oversized tool results before sending them. Off by default |
 | `AGENTAUS_TOOL_LEDGER` | `true` | Append a list of tools already run to the system prompt |
@@ -1202,7 +1201,7 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_THINKING_VISIBLE` | `true` | Show that plan as a thinking block |
 | `AGENTAUS_PLAN_ASYNC` | `true` | Plan beside the turn's first call instead of before it |
 | `AGENTAUS_BATCH_TOOLS` | `true` | Offer `run_tools`, so one Agentaus reply can carry several tool calls |
-| `AGENTAUS_PROMPT_DIET` | `true` | A shorter prompt: see [Speed](#speed-fewer-and-cheaper-agentaus-calls). Turns `AGENTAUS_SKILL_LIBRARY`, `AGENTAUS_SKILL_ROUTING` and `AGENTAUS_INVESTIGATE` off unless they are set |
+| `AGENTAUS_PROMPT_DIET` | `true` | A shorter prompt: see [Speed](#speed-fewer-and-cheaper-agentaus-calls). Turns `AGENTAUS_SKILL_LIBRARY` and `AGENTAUS_SKILL_ROUTING` off unless they are set |
 | `AGENTAUS_TEMPERATURE` | `0.2` | Sampling temperature for main-loop calls. Empty sends none; `client` forwards Claude Code's |
 | `AGENTAUS_FINISH_GATE` | `true` | Re-ask a turn that ends with a requested file missing, an edit never run, or tests still failing |
 | `BRIDGE_RATE_LIMIT_MAX_DELAY` | `20` | Ceiling on the wait after an HTTP 429, which is a rate window rather than an outage. Each wait falls between half the ceiling and the ceiling; values under 1 count as 1 |

@@ -68,9 +68,9 @@ only add latency and noise.
 | Path | What it is |
 | --- | --- |
 | `agentaus_bridge/` | The package: 38 Python modules, ~800 KB. The connector itself. |
-| `agentaus_bridge/graphs/` | `solve.js`, `dynamic.js` (the agent-graph scripts), `skills/` (8 markdown skill files). |
+| `agentaus_bridge/graphs/` | `dynamic.js` (the agent-graph script), `skills/` (8 markdown skill files). |
 | `agentaus_bridge/skill_library/` | 9 bundled skills adapted from Anthropic's plugins, with LICENSE and NOTICE. |
-| `tests/` | 48 `.py` test files (1070 test functions) + 2 `.mjs` graph dry-runs + `integration_test.py` + `smoke_test.py` + `conftest.py` + `stub_server.py` + `xml_style.py`. |
+| `tests/` | 68 `.py` test files (1454 test functions) + 1 `.mjs` graph dry-run + `integration_test.py` + `smoke_test.py` + `conftest.py` + `stub_server.py` + `windows_os.py` + `xml_style.py`. The benchmark harness's own tests live beside it, in `abbench/ultra/test_loop.py`. |
 | `benchmarks/` | Thin benchmark harness: `run.py`, `harness.py`, `baselines.py`, `humaneval.py`, `retrieval.py`, `injection.py`, `documents.py`, `coverage.py`, `data/`, `results/`. |
 | `abbench/` | The heavy A/B harness: Opus vs Agentaus through the real Claude Code CLI. `ab.py`, `bridges.sh`, round scripts, `ultra/`, `results/`, `report/`. |
 | `.claude/skills/` | 10 project skills (analyse-data, bridge-diagnose, find-in-code, investigate, multi-step-work, read-documents, repo-survey, research, search-exhaustively, tender-evidence). |
@@ -225,9 +225,7 @@ here (not in `text.py`): `chunk_text(text, size)` slices text into `size`-char p
 (labels loaded-skill text as "a procedure to carry out now" — "## Procedure to follow
 now") and, for image/document blocks, "[attachment omitted: the Agentaus API accepts text
 input only]". `ToolCallAccumulator` reassembles streamed tool-call argument deltas by
-`index` into complete `{id, name, arguments}` dicts. `trim_messages_to_fit(messages, limit)` drops oldest messages until the request fits, always keeping the tail valid (never
-splitting `tool_use`/`tool_result` pairs), oldest-first as `/compact` does — the bridge is
-stateless, so this is the cheap last resort before compaction.
+`index` into complete `{id, name, arguments}` dicts.
 
 ---
 
@@ -275,12 +273,11 @@ smaller model).
 requires; find out rather than assume; restate the requirement; handle the empty/zero/edge
 cases; prefer the simplest solution; be concise; read before you edit; tool results are
 real; track what you've done, never re-run; report analyses with their numbers and what
-would change them). `TOOL_GUIDANCE`, `ANALYSIS_GUIDANCE` (the reporting contract),
-`AGENTAUS_GUIDANCE = CORE + TOOL` for callers wanting everything.
+would change them). `TOOL_GUIDANCE`, `ANALYSIS_GUIDANCE` (the reporting contract).
 
 **Tool selection advice:** `_WHEN_TO_USE` gives one-line advice keyed by tool name for
-`agentaus_search`, `agentaus_zoom`, `agentaus_investigate`, `agentaus_web_search`, `Grep`,
-`Bash`, `Skill`, `Agent`, `TodoWrite`, `Glob` — keyed by name so the advice can only describe
+`agentaus_search`, `agentaus_zoom`, `agentaus_web_search`, `Grep`, `Bash`, `Skill`, `Agent`,
+`TodoWrite`, `Glob` — keyed by name so the advice can only describe
 a tool that is actually on the wire. `tool_selection(body)` builds a block describing only
 the tools offered, sorted to put `Skill`/`Agent`/`TodoWrite` first.
 
@@ -312,12 +309,12 @@ first time). If the verdict isn't in the required format, `ADJUDICATE_INSTRUCTIO
 model "YES or NO". `REVISE_INSTRUCTION` produces the corrected answer with no preamble.
 
 **Grounding check:** `worth_grounding_check` = mid-tool-loop or a tool was run, AND the
-answer is ≥ min chars. `GROUNDING_INSTRUCTION` judges with a ledger of
+answer is ≥ min chars. `GROUNDING_ONE_PASS_INSTRUCTION` judges with a ledger of
 `<tools_it_actually_ran>` + `<its_answer>`, flagging content claims about unread files,
-comparisons to unopened material, named policies nowhere in the run, contradictory numbers;
-outputs exactly "GROUNDED" or "GAPS" + one line per unsupported statement.
-`STRIP_UNGROUNDED_INSTRUCTION` reissues the answer with each unsupported statement removed
-or rewritten as the open question it actually is, keeping every grounded statement. The
+comparisons to unopened material, named policies nowhere in the run, contradictory numbers,
+in one call: it outputs exactly "GROUNDED", or "REVISED" and the answer reissued with each
+unsupported statement removed or rewritten as the open question it actually is, keeping
+every grounded statement (`grounding_revision` reads it). The
 bridge also builds `_bridge_evidence` — the bridge's *own* tool calls (searches/reads,
 which never enter the Claude Code message list) rendered into the ledger so the grounding
 pass doesn't rewrite a correct, evidenced answer as unread.
@@ -539,8 +536,8 @@ part of an answer must not replace all of it (`_REWRITE_CHARS = 12000`, `_too_lo
 
 Claude Code owns every other tool. The bridge **appends its own** tools to the list Agentaus
 sees, and when Agentaus calls one the bridge runs it and feeds the result straight back —
-the `tool_use` **never reaches Claude Code**. The five are `agentaus_search`,
-`agentaus_web_search`, `agentaus_investigate`, `agentaus_zoom`, `agentaus_inventory`. Why,
+the `tool_use` **never reaches Claude Code**. The four are `agentaus_search`,
+`agentaus_web_search`, `agentaus_zoom`, `agentaus_inventory`. Why,
 when Claude Code offers `Grep` already: Grep is a regex, and a smaller model writes a regex
 against a *guess* about the code, gets a plausible match, and answers from it. `agentaus_search` reads by meaning instead.
 
@@ -587,15 +584,6 @@ are wrong when line lengths vary 10×; cited lines are never trimmed), and retur
 `passage`-framed text with **line numbers intact**, a completion flag, and a pointer to call
 `agentaus_zoom` with the next line for the rest. A search result is a citation, not the
 whole passage.
-
-### `agentaus_investigate`
-
-Asks three **deliberately different angles** (definition / usage / consequence — "Where is
-this implemented? Where is this called from elsewhere? What behaviour depends on this and
-would break if it changed?") because redundancy catches a flaky answer, but only diversity
-catches a failure mode a single framing cannot see. It then runs a `corroborate` pass that
-separates facts into "Established" (in ≥2 reports, with file/line) and "Single-source"
-(may still be true but not corroborated). Three searches share the one global cap, not six.
 
 ### `agentaus_inventory`
 
@@ -732,20 +720,19 @@ When Agentaus calls `Workflow`, the bridge **substitutes its own graph script** 
 script the model wrote, before Claude Code sees it. Rationale: Agentaus's self-written
 workflows were its weakest thing — one-line scripts, unbalanced brackets, `Bash()` called
 inside scripts, subagent prompts with no rules, verifiers told to "repeat the calculations
-as before", nothing passed between agents. The graph is built on four principles: **many
-agents; one small simple prompt per agent; many steps; redundancy** — a backup for every
-fallible step, every answer reached 3 independent ways.
+as before", nothing passed between agents. In the graph, planner agents decide the shape of
+the work in Markdown (subtasks, solvers per subtask, merging, checking); the script is only
+the runtime that carries the plan out. (The earlier fixed ten-stage graph, `solve.js`, was
+removed; commit `6581976` is the last that has it.)
 
 - `MARK = "[agentaus-graph]"` is put at the start of every graph/subagent prompt and used
   throughout to detect graph-originated traffic (guarded writes, `time_up`, `overdue`,
   `exact_command`, import-guarding, plain-text writes).
-- `graphs/solve.js` and `graphs/dynamic.js` are the two graph scripts; a `skills/` subfolder
-  holds 8 markdown skills pre-read once (so agents don't read their own instructions off
-  disk). `script_for()` returns the dynamic script if `AGENTAUS_GRAPH_KIND == "dynamic"`
-  else the fixed one.
-- `graph.expand(call, task, cwd, started_at)` replaces the script with the bridge's graph,
-  computes `total_ms` (a hard end derived from the turn budget, floored at 60 s — the harness
-  kills runs at 7200 s and graphs start 10–95 s into a session), and keys behaviour off the
+- `graphs/dynamic.js` is the graph script; a `skills/` subfolder holds 8 markdown skills
+  pre-read once (so agents don't read their own instructions off disk).
+- `graph.expand(call, task, cwd)` replaces the script with the bridge's graph,
+  computes `total_ms` (`AGENTAUS_GRAPH_TOTAL_S`, floored at 60 s — the harness
+  kills runs at 7200 s), and keys behaviour off the
   `[agentaus-graph]` mark. `graph.guarded_writes`, `focus`, `trim_results`, `overdue`,
   `time_up`, `plain_text_writes`, `exact_command`, `note_run`/`remember_run` for session
   state. `_without_graph_script` strips a graph script down to a `{description, script: agentaus-solve}` stand-in before it blows the window.
@@ -811,7 +798,7 @@ back into the conversation carries a path that no longer resolves. Two functions
 **`symbols.py`** drives `outline.py`'s tree-sitter integration (`symbols.outline_of`,
 `symbols.language_for`) — the exact declaration index used to make search aim. `text.py`
 does not itself hold `chunk_text` (that's in `translate.py`) or the token estimators
-(`tokens.py`); the repo's `tests/test_identifiers.py` enforces that identifiers survive
+(`tokens.py`); the repo's `tests/test_text.py` enforces that identifiers survive
 summarisation byte-for-byte.
 
 ---
@@ -940,14 +927,12 @@ bridge library names are served; a same-named project skill stays the client's.
 
 ## 18. Tests — `tests/`
 
-**48 `.py` test files, 1070 test functions** (measured by AST parse), all offline unit tests
-(stubbed fakes, mocked `agent()`), except a set marked network. Nine highest-density files:
-`test_ultracode` (143), `test_thinking` (59), `test_tools` (52), `test_installer` (52),
-`test_benchmark_tasks` (43), `test_bridge_robust` (40), `test_loop` (38), `test_augment` (37),
-`test_compact` (36) — with `test_context_economy` (36) tying at ninth (the raw `grep -c "def test_"`
-count is 1077: 7 matches are string literals inside data values rather than functions, while the
-10 `async def test_` hits are real methods inside classes — so 1077 − 7 = 1070 genuine test
-functions). The
+**68 `.py` test files, 1454 test functions** (measured by AST parse, 2026-12-17), all offline unit tests
+(stubbed fakes, mocked `agent()`), except a set marked network. Highest-density files:
+`test_ultracode` (149), `test_tools` (90), `test_thinking` (59), `test_installer` (55),
+`test_context_economy` (47), `test_compact` (45), `test_benchmark_tasks` (43), `test_bridge_robust` (40),
+`test_augment` (37). The benchmark harness's tests (`test_loop`, 38) moved to
+`abbench/ultra/test_loop.py`; run them with `python -m unittest discover -s abbench/ultra`. The
 two new files from this branch, `test_status` (31) and `test_notify` (14), do not crack the top
 nine — they are gathered under "Status/notify (this branch)" in the by-area list below. See §8
 for the compaction timeout (`AGENTAUS_COMPACT_TIMEOUT`) these exercise alongside `test_compact`.
@@ -957,8 +942,7 @@ By area:
 - **Translation:** `test_translate` (25), `test_models` (5, network-light), `test_passthrough`
   (2, network), `test_harmony` (14), `test_thinking` (59), `test_schema` (18), `test_markdown_prompts` (23), `xml_style.py` (a helper pinning a test module to the XML prompt layout).
 - **Compaction/context:** `test_compact` (36), `test_augment` (37), `test_context_economy` (36),
-  `test_context_limit` (13), `test_auto_trim` (7), `test_identifiers` (9, identifiers must survive
-  summarisation byte-for-byte), `test_tokens` (12), `test_live_tokens` (8, network).
+  `test_context_limit` (13), `test_auto_trim` (7), `test_tokens` (12), `test_live_tokens` (8, network).
 - **Concurrency/stall:** `test_throttle` (16), `test_responsiveness` (14), `test_stall` (6),
   `test_attribution` (13, commits credit Agentaus not Claude).
 - **Search/grounding:** `test_tools` (52), `test_grounding` (19), `test_dedup` (18, two phrasings
@@ -974,17 +958,16 @@ By area:
 - **Robustness:** `test_retry` (24), `test_bridge_robust` (40), `test_crash_fixes` (8, from a day
   of benchmark logs), `test_repair_focus` (17, through the real Claude Code binary),
   `test_logging` (10, logging must suffice to diagnose a stall), `test_benchmark_tasks` (43,
-  tests the harness itself — a scorer's bugs look like model failures), `test_loop` (38),
-  `test_ultracode` (143), `test_pick` (15 — the graph's change picker), `test_text` (10), `test_syntax`
+  tests the harness itself — a scorer's bugs look like model failures),
+  `test_ultracode` (143), `test_pick` (15 — the graph's change picker), `test_text` (17, including identifiers surviving summarisation byte-for-byte), `test_syntax`
   (15).
 - **Live scripts:** `integration_test.py` (end-to-end vs a running bridge + real Agentaus;
   mid-session model switching, window overflow, tool round-trips, streaming; costs real
   tokens), `smoke_test.py` (plain completion, streaming sequence, tool round trip).
 - **Support helpers:** `tests/conftest.py` (pytest fixtures) and `tests/stub_server.py` (a stub
   HTTP endpoint for tests that do not need a real bridge) — not test modules, not counted in
-  the 48 test files.
-- **Graph dry-runs:** `graph_dry_run.mjs` (schema-shaped answers from a mock agent, a null
-  every 17th call to exercise backups), `graph_dynamic_dry_run.mjs` (mock answering in each
+  the 68 test files.
+- **Graph dry-run:** `graph_dynamic_dry_run.mjs` (mock answering in each
   skill's Markdown, dropping every 13th call, failing one check so backups/redo/merge run).
 
 ---

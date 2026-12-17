@@ -81,12 +81,6 @@ _WANTS_FAILING = re.compile(
     r"|\b(?:tests?|test case|script)\s+(?:that|which|to)\s+(?:fails?|reproduc)"
     r"|\breproduc\w*\s+(?:\w+\s+){0,2}?tests?\b|\breproduces the (?:bug|issue|failure)\b",
     re.IGNORECASE)
-# A document the request names as the authority: `SPEC.md`, `docs/RULES.md`.
-_DOC = re.compile(r"`([\w./-]+\.(?:md|rst|adoc))`")
-# Numbered list items, bullets, and the bold heads of quoted items (tickets, stories).
-_NUMBERED = re.compile(r"^\s{0,6}(?:\d{1,2}[.)]|[-*+])\s+(\S.*)$")
-_QUOTED_HEAD = re.compile(r"^\s{0,6}>\s*\*\*(.+?)\*\*")
-_REQ_RANGE = re.compile(r"\b([A-Z]{1,3})(\d{1,2})\s*(?:[-–—]|to|through)\s*\1?(\d{1,2})\b")
 # A final answer that asserts the job is done: "all tests pass", "fixed", "it works",
 # "verified". "doesn't work" and "not fixed" are not claims.
 _SUCCESS_CLAIM = re.compile(
@@ -353,41 +347,6 @@ def missing_deliverables(request: str, cwd: str | None, messages: list) -> list[
     return missing
 
 
-def checklist(request: str, *, limit: int = 14, width: int = 220) -> list[str]:
-    """The request's own enumerated items: numbered points, bullets, quoted ticket heads."""
-    items = []
-    for line in (request or "").splitlines():
-        m = _QUOTED_HEAD.match(line) or _NUMBERED.match(line)
-        if not m:
-            continue
-        text = re.sub(r"\s+", " ", m.group(1)).strip().strip("*").strip()
-        if len(text) < 12:
-            continue
-        if len(text) > width:
-            text = text[:width].rsplit(" ", 1)[0] + " ..."
-        items.append(text)
-    return items[:limit]
-
-
-def authority_docs(request: str, cwd: str | None) -> list[str]:
-    """Documents the request names, that exist and are not the deliverable itself."""
-    out = []
-    produced = set(deliverables(request))
-    for m in _DOC.finditer(request or ""):
-        name = m.group(1)
-        if name in produced or name in out:
-            continue
-        if cwd and os.path.isdir(cwd) and not os.path.exists(os.path.join(cwd, name)):
-            continue
-        out.append(name)
-    return out[:4]
-
-
-def requirement_range(request: str) -> str:
-    m = _REQ_RANGE.search(request or "")
-    return f"{m.group(1)}{m.group(2)}-{m.group(1)}{m.group(3)}" if m else ""
-
-
 CLAIM_CORRECTION = Template("""\
 <correction>
 You are about to finish by saying the job is done, but no run after your last change shows
@@ -428,50 +387,6 @@ yet. Write it now with your tools, from what you have already worked out, in exa
 format the request specifies. Then check it by reading it back.
 </correction>""")
 
-CHECKLIST_CORRECTION = Template("""\
-<review>
-Before you give your final answer, check the work against the request, item by item.
-{items}{docs}
-For each item you need evidence from this session that it is done: a command or test you
-ran after your last change that exercises it, including the edge cases the request or
-document spells out (exact messages, formats, boundaries, error cases). Do not re-read
-your own summary - check the code and run it. If any item is missing, wrong or
-unverified, fix or verify it now with your tools. If every item is done and verified,
-reply with your final answer.
-</review>""")
-
-
-DELIVERABLE_NUDGE = Template("""\
-
---- Deliverable not written yet ---
-
-The request asks for {files}. You have made {calls} tool calls in this turn and {it_they}
-still not been written. Write {it_them} now from what you already know - you can keep
-investigating and improve {it_them} afterwards. A turn that runs out of time without the
-file delivers nothing at all, however much it read.
-""")
-
-
-def checklist_text(request: str, cwd: str | None) -> str:
-    items = checklist(request)
-    docs = authority_docs(request, cwd)
-    rng = requirement_range(request)
-    lines = "".join(f"- {t}\n" for t in items)
-    head = "The request asked for:\n" + lines if lines else ""
-    doc_line = ""
-    if docs:
-        which = ", ".join(f"`{d}`" for d in docs)
-        doc_line = (f"\nThe request names {which} as the source of truth. Re-open "
-                    f"{'it' if len(docs) == 1 else 'them'} now and go through "
-                    + (f"every requirement {rng}" if rng else "every numbered rule and requirement")
-                    + " in turn, checking each against the code.\n")
-    return CHECKLIST_CORRECTION.format(items=head, docs=doc_line)
-
-
-def wants_checklist(request: str, cwd: str | None) -> bool:
-    return len(checklist(request)) >= 3 or bool(authority_docs(request, cwd))
-
-
 def _quote_files(files: list[str], cwd: str | None) -> str:
     def rel(p: str) -> str:
         if cwd and p.startswith(cwd.rstrip("/") + "/"):
@@ -481,28 +396,10 @@ def _quote_files(files: list[str], cwd: str | None) -> str:
     return ", ".join(names) + (f" and {len(files) - 6} more" if len(files) > 6 else "")
 
 
-def deliverable_nudge(request: str, cwd: str | None, messages: list, *,
-                      after_calls: int) -> str:
-    """A note for the system prompt once a turn has spent many calls without writing the
-    file it was asked for. Empty when it does not apply."""
-    if after_calls <= 0:
-        return ""
-    calls = len(turn_events(messages))
-    if calls < after_calls:
-        return ""
-    missing = missing_deliverables(latest_request(messages) or request, cwd, messages)
-    if not missing:
-        return ""
-    one = len(missing) == 1
-    return DELIVERABLE_NUDGE.format(files=_quote_files(missing, cwd), calls=calls,
-                                    it_they="it has" if one else "they have",
-                                    it_them="it" if one else "them")
-
-
 # Per conversation, across requests (Claude Code sends a fresh request after every tool
 # call). Keyed like the stall budget: the original request plus the working directory.
 _USED: "OrderedDict[str, dict]" = OrderedDict()
-LIMITS = {"deliverable": 2, "unverified": 2, "failed": 2, "checklist": 1, "claim": 2}
+LIMITS = {"deliverable": 2, "unverified": 2, "failed": 2, "claim": 2}
 
 
 def _take(key: str, kind: str) -> bool:
@@ -517,7 +414,7 @@ def _take(key: str, kind: str) -> bool:
 
 
 def finish_gate(key: str, request: str, messages: list, cwd: str | None, *,
-                can_run: bool, checklist_on: bool = True) -> tuple[str, str, bool]:
+                can_run: bool) -> tuple[str, str, bool]:
     """Decide whether a final answer should go back to the model.
 
     Returns (kind, correction, force_tool) - kind "" means let the answer through.
@@ -549,9 +446,6 @@ def finish_gate(key: str, request: str, messages: list, cwd: str | None, *,
     if (can_run and state["failed"] and not _WANTS_FAILING.search(ask)
             and _take(key, "failed")):
         return ("failed", FAILED_CORRECTION.format(output=state["failed"].strip()), False)
-    if (checklist_on and state["edits"] + len(deliverables(ask)) > 0
-            and wants_checklist(request, cwd) and _take(key, "checklist")):
-        return ("checklist", checklist_text(request, cwd), False)
     return ("", "", False)
 
 

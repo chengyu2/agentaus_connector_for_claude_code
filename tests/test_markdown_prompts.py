@@ -272,16 +272,6 @@ class SearchBehaviour(_Style):
         self.assertIn("Semaphore(6)", out)
         self.assertIn("gate.py", out)
 
-    def test_investigate_corroborates(self):
-        with tempfile.TemporaryDirectory() as tree:
-            with open(os.path.join(tree, "gate.py"), "w") as handle:
-                handle.write("import asyncio\n_gate = asyncio.Semaphore(6)\n")
-            call = _searcher("Semaphore", "2: _gate = asyncio.Semaphore(6)")
-            out = run(tools.run_investigate("where is the cap", tree, call, default_path=tree))
-        self.assertIn("Established", out)
-        merge = [p for p in call.seen if "Three independent searches" in p]
-        self.assertTrue(merge and "### Reports" in merge[0])
-
 
 class Compaction(_Style):
     def test_summaries_are_fenced_and_merged(self):

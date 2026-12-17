@@ -14,9 +14,9 @@ them. Nobody was lying; one pass simply never had to disagree with itself.
 
 ## When it is worth it
 
-`agentaus_investigate` runs several independent passes over the same question and reports
-a fact only when more than one pass finds it. That costs more than a search, so spend it
-where being wrong is expensive:
+Run **two or three independent passes** over the same question, as parallel `Agent`
+helpers, and treat a fact as confirmed only when more than one pass finds it. That costs
+more than one search, so spend it where being wrong is expensive:
 
 | Situation | Why |
 | --- | --- |
@@ -34,21 +34,34 @@ Not worth it for: locating one thing (**`find-in-code`**), taking inventory
 three investigations sharing a budget; each gets a third of the attention. Ask the one
 whose answer you would act on.
 
-**2. Read the split, not just the summary.** The result separates what the passes
-**agreed** on from what only one found. That division is the entire product — a summary
-that flattens it is the single-pass answer again with extra steps.
+**2. Start the passes together, each by a different method.** In one reply, start one
+`Agent` helper per pass (`subagent_type: "Explore"` or `"general-purpose"`,
+`run_in_background: true`, a short `description` such as `"Pass 1: trace callers"`).
+Give every helper the same question and a different way in, for example:
 
-**3. Confirmed and unconfirmed are different kinds of thing.**
+- **Pass 1, from the code outward:** `agentaus_search`, then `agentaus_zoom` on each hit.
+- **Pass 2, from the usage inward:** `Grep` for the exact names, then `Read` each caller.
+- **Pass 3, the big picture:** `agentaus_doc_hub` (when the codebase is indexed), or the
+  tests and docs that describe the behaviour.
+
+Tell each helper to return findings as `path:line` with one line of evidence each. Do
+**not** tell a helper what the other passes are looking for, or what you expect to find.
+
+**3. Compare the passes when they report.** Sort every finding into **agreed** (two or
+more passes found it) and **one pass only**. That division is the entire product: a
+summary that flattens it is the single-pass answer again with extra steps.
+
+**4. Confirmed and unconfirmed are different kinds of thing.**
 
 - **Confirmed** — state it, cite `path:line`.
 - **Unconfirmed** — state it *as* unconfirmed, or verify it yourself with `agentaus_zoom`
   before using it. Never promote it silently by dropping the qualifier.
 
-**4. Disagreement is a finding.** If passes conflict, that usually means the code has two
+**5. Disagreement is a finding.** If passes conflict, that usually means the code has two
 paths, an exception, or a stale comment. Report the conflict and where it comes from.
 "Two of three said X" is more useful than a clean sentence that hides it.
 
-**5. Zoom on anything you are about to quote.** Agreement says a fact is there. It does
+**6. Zoom on anything you are about to quote.** Agreement says a fact is there. It does
 not give you the words.
 
 ## Rules

@@ -9,7 +9,6 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agentaus_bridge import poll_compact  # noqa: E402
-from agentaus_bridge.config import settings  # noqa: E402
 
 from test_bridge_robust import user  # noqa: E402
 
@@ -86,9 +85,6 @@ class Compact(unittest.TestCase):
                          ran("c", {"command": "tail -1 log"}, "3"))
         out, n = poll_compact.compact(body, min_runs=0)
         self.assertEqual((out, n), (body, 0))
-
-    def test_config_default_is_three(self):
-        self.assertEqual(settings.agentaus_poll_compact, 3)
 
 
 if __name__ == "__main__":

@@ -117,14 +117,12 @@ def is_capacity_failure(exc: BaseException) -> bool:
 
 SEARCH_TOOL = "agentaus_search"
 WEB_SEARCH_TOOL = "agentaus_web_search"
-INVESTIGATE_TOOL = "agentaus_investigate"
 ZOOM_TOOL = "agentaus_zoom"
 
 INVENTORY_TOOL = "agentaus_inventory"
 
 # Names the bridge answers itself. Anything else is Claude Code's and is passed through.
-BRIDGE_TOOLS = {SEARCH_TOOL, WEB_SEARCH_TOOL, INVESTIGATE_TOOL, ZOOM_TOOL,
-                INVENTORY_TOOL}
+BRIDGE_TOOLS = {SEARCH_TOOL, WEB_SEARCH_TOOL, ZOOM_TOOL, INVENTORY_TOOL}
 
 # Claude Code's own tool name. A call to it is the bridge's only when it names a skill
 # from the bridge's library - see `skills.serve` and `server._is_library_skill_call`.
@@ -1432,149 +1430,6 @@ async def run_search(
     return header + joined + footer
 
 
-INVESTIGATE_SCHEMA = {
-    "name": INVESTIGATE_TOOL,
-    "description": (
-        "Investigate a question about a codebase from several independent angles at "
-        "once, and report only what more than one of them agreed on.\n\n"
-        "Slower and more thorough than `agentaus_search`. Use it when being wrong would "
-        "be expensive: before a refactor, when tracing why something behaves as it "
-        "does, or when a single search gave an answer you do not fully believe. The "
-        "report separates what was corroborated from what only one angle found."
-    ),
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "question": {
-                "type": "string",
-                "description": "What you need to establish, as a plain-language question.",
-            },
-            "path": {
-                "type": "string",
-                "description": "Absolute path to the directory to investigate.",
-            },
-        },
-        "required": ["question", "path"],
-    },
-}
-
-
-# Three angles on the same question. Deliberately different rather than three copies of
-# one prompt: redundancy catches a flaky answer, but only diversity catches a failure
-# mode a single framing cannot see. "Where is it defined" and "what breaks if it
-# changes" fail in different places, which is what makes their agreement worth
-# something.
-INVESTIGATE_LENSES = (
-    ("definition", "Where is this implemented or defined? Name the file and the lines."),
-    ("usage", "Where is this called, read or depended on from elsewhere?"),
-    ("consequence", "What behaviour depends on this, and what would break if it changed?"),
-)
-
-
-CORROBORATE_INSTRUCTION = Template("""\
-Three independent searches were run over the same codebase to answer one question. Each \
-looked from a different angle and did not see the others' results.
-
-<question>
-{question}
-</question>
-
-<reports>
-{body}
-</reports>
-
-<task>
-Produce one report with exactly two sections:
-
-## Established
-Facts that appear in TWO OR MORE of the reports below. For each, give the file and line \
-numbers, exactly as written.
-
-## Single-source
-Facts that appear in only ONE report. These may still be true - one angle often sees \
-something the others had no reason to look at - but they were not corroborated, so say \
-so rather than presenting them as settled.
-
-Rules:
-- Two reports naming the same file and behaviour agree, even in different words.
-- Never invent a fact to fill a section. An empty section is a real result: write "none".
-- Reproduce every path and identifier EXACTLY, in backticks, with plain ASCII hyphens.
-- No preamble.
-</task>
-
-<output_format>
-Markdown, with the two headings above. No tags.
-</output_format>
-""")
-
-
-async def run_investigate(
-    question: str, path: str, call: Caller, default_path: str | None = None
-) -> str:
-    """Answer one question from several angles and report what corroborates.
-
-    The lenses run concurrently and each is an ordinary `run_search`, so the whole thing
-    is bounded by the same global cap as everything else - three searches share the six
-    slots rather than getting six each.
-    """
-    question = (question or "").strip()
-    if not question:
-        return "agentaus_investigate needs a question."
-    if (not path or not os.path.isabs(path)) and default_path:
-        path = default_path if not path else os.path.join(default_path, path)
-    if not os.path.isabs(path):
-        return f"agentaus_investigate needs an absolute path; got {path!r}."
-    if not _allowed_root(path, default_path):
-        return _outside_roots(path)
-
-    started_at = time.monotonic()
-    reports = await asyncio.gather(*[
-        run_search(f"{question}\n\nSpecifically: {angle}", path, None, call,
-                   default_path)
-        for _name, angle in INVESTIGATE_LENSES
-    ], return_exceptions=True)
-
-    usable = []
-    for (name, _angle), report in zip(INVESTIGATE_LENSES, reports):
-        if isinstance(report, Exception):
-            log.warning("investigate lens %s failed: %s", name, report)
-            continue
-        if report and "No excerpt" not in report:
-            usable.append(f"### Report: {name}\n{report}")
-
-    log.info("investigate %r: %d of %d lens(es) found something in %.1fs",
-             question[:60], len(usable), len(INVESTIGATE_LENSES),
-             time.monotonic() - started_at)
-
-    if not usable:
-        return (
-            f"None of the {len(INVESTIGATE_LENSES)} angles found anything under {path} "
-            f"for: {question}"
-        )
-    if len(usable) == 1:
-        # Nothing to corroborate against. Saying so is more useful than a "## Established"
-        # heading over a single unverified source, which would read as agreement.
-        return ("[Only one of the three angles found anything, so nothing here is "
-                "corroborated.]\n\n" + usable[0])
-
-    async def corroborate() -> str:
-        async with hold("investigate merge", "urgent"):
-            return await call(CORROBORATE_INSTRUCTION.format(
-                question=question, body="\n\n".join(usable)
-            ))
-    try:
-        left = _time_left()
-        if left is not None and left <= 0:
-            raise TimeoutError("no time left before the tool deadline")
-        merged = await asyncio.wait_for(corroborate(), timeout=left)
-    except Exception as exc:
-        log.warning("investigate merge failed (%s); returning the raw reports", exc)
-        return "\n\n".join(usable)
-
-    merged = normalise_identifiers((merged or "").strip())
-    return merged or "\n\n".join(usable)
-
-
 ZOOM_SCHEMA = {
     "name": ZOOM_TOOL,
     "description": (
@@ -1908,13 +1763,6 @@ async def _execute(
                 str(arguments.get("file_path") or ""),
                 arguments.get("start_line"),
                 arguments.get("end_line"),
-                default_path,
-            )
-        if name == INVESTIGATE_TOOL:
-            return await run_investigate(
-                str(arguments.get("question") or ""),
-                str(arguments.get("path") or ""),
-                call,
                 default_path,
             )
         return f"[bridge] Unknown tool {name!r}."
