@@ -9,12 +9,17 @@
 --     change them while the window is in front. Any mismatch discards the message unsent.
 --   * After sending, a Mail warning sheet (invalid address...) means NOT SENT.
 -- osascript send-message.applescript <account> <subject> <to> <cc or ""> <body.txt> <attachment or ""> <signature name> <Sent mailbox> [nowait]
+-- <cc> may be a comma-separated list of addresses.
 -- Prints SENT / NOT SENT / UNCONFIRMED. With "nowait", confirm the batch in the Sent mailbox afterwards.
 on run argv
 	set acct to item 1 of argv
 	set subj to item 2 of argv
 	set toAddr to item 3 of argv
 	set ccAddr to item 4 of argv
+	set ccList to {}
+	if ccAddr is not "" then
+		set ccList to paragraphs of (do shell script "printf '%s' " & quoted form of ccAddr & " | tr ',' '\\n'")
+	end if
 	set body to read POSIX file (item 5 of argv) as «class utf8»
 	set attPath to item 6 of argv
 	set sigName to item 7 of argv
@@ -32,7 +37,9 @@ on run argv
 			set message signature of om to signature sigName
 			tell om
 				make new to recipient at end of to recipients with properties {address:toAddr}
-				if ccAddr is not "" then make new cc recipient at end of cc recipients with properties {address:ccAddr}
+				repeat with a in ccList
+					make new cc recipient at end of cc recipients with properties {address:a}
+				end repeat
 				if attPath is not "" then tell content to make new attachment with properties {file name:(POSIX file attPath)} at after last paragraph
 			end tell
 			set n to 0
@@ -99,9 +106,7 @@ on run argv
 			repeat with r in cc recipients of om
 				set end of ccNow to address of r
 			end repeat
-			set ccWanted to {}
-			if ccAddr is not "" then set ccWanted to {ccAddr}
-			if toNow is not {toAddr} or ccNow is not ccWanted or (count bcc recipients of om) > 0 then
+			if toNow is not {toAddr} or ccNow is not ccList or (count bcc recipients of om) > 0 then
 				my discard(subj)
 				return "NOT SENT " & toAddr & " - recipients changed: to " & my joined(toNow) & " cc " & my joined(ccNow)
 			end if
