@@ -119,6 +119,11 @@ plugins (attribution in its `NOTICE`), rewritten for this model in annotated Mar
 | `skill-authoring` | `skill-creator` and `plugin-dev`, with a spec validator script |
 | `browser-download` | Written here (macOS): fetch a file behind the user's browser login, such as a private Google Sheet, through Safari, and answer the prompts the browser or website raises |
 | `mac-mail-calendar` | Written here (macOS): find and read Apple Mail emails and their attachments, save drafts from a chosen account, and create Calendar events with `.ics` invitations - Calendar's AppleScript silently adds no attendees |
+| `research-report` | Written here: a long-form, multi-source cited report - parallel helpers per sub-question, a claims table, one gap round, a separate writer, and a verification pass that re-opens each load-bearing source. For a quick sourced answer, `research` |
+| `cited-fact-sheet` | Written here: a source inventory and a fact sheet where every fact carries a source file and a verbatim quote, with scripts that save page text for Doc Hub, flag reprinted press releases and verify every quote |
+| `live-api-probe` | Written here: counted calls per request variant against a real API, a regex check plus a strict model judge, and a re-test of the exact fix wording; a stdlib runner that never prints header values |
+| `video-editing` | Written here: ffmpeg, yt-dlp and Whisper recipes, scene-change contact sheets for judging what is on screen, transcripts saved as Markdown for Doc Hub, and output checks |
+| `tutor` | Anthropic's `learn` skill (Apache-2.0): diagnose, one step per turn, quizzes, flashcards and learning paths, with learner notes saved for Doc Hub |
 
 Claude Code has never heard of them, so the bridge serves them itself
 (always on). It adds them to the listing, after the project's
