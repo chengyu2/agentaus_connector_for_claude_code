@@ -1064,7 +1064,8 @@ the wrong approach, and an approach is exactly what a skill supplies.
 Agentaus does not call `Skill` on its own, so on Agentaus turns the bridge does it: a
 skill whose description matches the request is injected into the prompt.
 The bridge also ships its own skill library in
-`agentaus_bridge/skill_library/` (code review, commits and PRs, feature development and
+`agentaus_bridge/skill_library/` (code review, commits and PRs, team-repo pull requests,
+addressing PR feedback, feature development, macOS app builds, infrastructure as code and
 more), offered in every project. Both are always on. A project skill with the same
 name wins. How the gate and routing work: [docs/design/skills.md](docs/design/skills.md).
 

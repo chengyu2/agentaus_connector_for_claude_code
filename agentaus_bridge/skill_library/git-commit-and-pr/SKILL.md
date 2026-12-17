@@ -1,9 +1,9 @@
 ---
 name: git-commit-and-pr
-description: Commit changes with git in the repository's own message style, optionally push and open a pull request with the GitHub CLI, and delete local branches whose remote branch is gone, under fixed safety rules (no force-push to main, no skipped hooks, no committed secrets). Use when asked to commit, "commit this", "commit and push", write a commit message, push a branch, open or create a PR or pull request, or clean up stale, merged or [gone] local branches.
+description: Commit changes with git in the repository's own message style, optionally push and open a pull request with the GitHub CLI, and delete local branches whose remote branch is gone, under fixed safety rules (no force-push to main, no skipped hooks, no committed secrets, no touching other people's branches, no "pushed" before the server confirms). Use when asked to commit, "commit this", "commit and push", write a commit message, push a branch, open or create a PR or pull request, or clean up stale, merged or [gone] local branches.
 license: Apache-2.0
 metadata:
-  source: claude-plugins-official/plugins/commit-commands
+  source: claude-plugins-official/plugins/commit-commands; shared-repository rules from the user's past sessions; share scan adapted from govbot (MIT)
   adapted-for: agentaus
 ---
 
@@ -18,6 +18,7 @@ Three tasks share one set of safety rules. Pick the task, then follow its steps 
 | commit, "commit this", write a commit message | Task A |
 | commit and push, push, open or create a PR | Task A (if anything is uncommitted), then Task B |
 | clean up branches, delete merged, stale or `[gone]` branches | Task C |
+| push to a team or company repo, Bitbucket, or a branch others use | the section "Shared repositories, other hosts and other agents", and the `team-repo-pull-requests` skill for the PR |
 
 Do not push or open a PR unless the user asked for it.
 
@@ -31,6 +32,11 @@ Do not push or open a PR unless the user asked for it.
 6. **No destructive commands** unless the user asked for that exact thing: `git reset --hard`, `git checkout -- .`, `git restore .`, `git clean -f`, `git push --delete`, `git branch -D` (Task C excepted).
 7. Do not change `git config`. Do not use interactive flags (`git rebase -i`, `git add -p`, `git commit` without `-m`/`-F`): they hang.
 8. No empty commits. If there is nothing to commit, say so and stop.
+9. **Never touch a branch you did not create**: no rebase, reset, amend, force-push or conflict resolution on it.
+10. **"Pushed" means the server has it**: `git ls-remote origin refs/heads/<branch>` prints the same SHA as `git rev-parse HEAD`. Check before you say it.
+11. **Format only the files you changed** (`prettier --write <file>`, `ruff format <file>`, `rustfmt <file>`). Never a repo-wide formatter (`cargo fmt` with no `-p`, `prettier --write .`, `black .`): one such run rewrote thousands of files in a shared checkout.
+12. **A requested path, repo or branch does not exist** → ask. Do not pick a nearby one with a similar name.
+13. **Uncommitted changes you did not make** (another session's edits) → ask: keep, stash, or merge later. Never merge, check out or stash over them silently.
 
 ## Task A - Commit
 
@@ -78,10 +84,14 @@ Do not push or open a PR unless the user asked for it.
 ## Task B - Push and open a pull request
 
 1. Run `git branch --show-current`, `git remote -v` and `gh auth status`. Find the default branch: `gh repo view --json defaultBranchRef -q .defaultBranchRef.name` (fallback: `git symbolic-ref --short refs/remotes/origin/HEAD`).
+   - The PR's **base** is the branch the repository's PRs target, which may be `dev` or `develop` rather than the default: check the contributing guide and the base of recent merged PRs (`gh pr list --state merged --limit 20 --json baseRefName`).
+   - The remote is Bitbucket or another non-GitHub host → `gh` does not apply. Push here, then open the PR with the `team-repo-pull-requests` skill.
+   - The repository has never been pushed, or goes to a new remote → run the share scan in `references/share-scan.md` first.
 2. If you are on the default branch or a detached HEAD → create a branch: `git switch -c <name>`. Copy the naming style of `git branch -r` (such as `feat/short-slug`); otherwise use `<type>/<short-slug>`.
 3. If anything is uncommitted → do Task A.
 4. Look at the whole branch, not only the last commit: `git log --oneline origin/<default>..HEAD` and `git diff --stat origin/<default>...HEAD`.
-5. Push: `git push -u origin <branch>`. If rejected → stop and report. Do not force, pull or rebase unless the user says so.
+5. Push: `git push -u origin <branch>`. If rejected → read the **whole** `remote:` block (a pre-receive hook may require a ticket key in each commit message or a branch-name pattern), then stop and report it. Do not force, pull or rebase unless the user says so.
+   - Then confirm with `git ls-remote origin refs/heads/<branch>` (safety rule 10).
 6. If `gh pr view --json url,state` succeeds → a PR already exists and the push updated it. Report its URL and stop.
 7. If `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/` or `docs/pull_request_template.md` exists → fill in that template as the body. Otherwise:
 
@@ -145,3 +155,31 @@ A branch is `[gone]` when the remote branch it tracked was deleted, usually afte
 - If the user says "commit everything" → still apply step 4 and say what you left out.
 - If the branch is behind its remote → report it; do not rebase or merge unless asked.
 - If a `[gone]` branch is checked out → say so; the user can switch branches and rerun Task C.
+
+## Shared repositories, other hosts and other agents
+
+| Situation | Do |
+| --- | --- |
+| Remote is `bitbucket.org` or a self-hosted Bitbucket/GitLab | Commit and push with this skill; open and land the PR with `team-repo-pull-requests` (API calls, drafts, approvals) |
+| A push is rejected with a `remote:` message | Read all of it. Ticket key missing → ask for the key, reword your **unpushed** commits (the library file `team-repo-pull-requests/references/conflicts-and-recovery.md`). Protected branch → you pushed to the wrong ref |
+| Resolving conflicts during a `rebase` | `--ours` is the base being rebased onto, `--theirs` is your commit being replayed - the opposite of a merge. Resolve file by file; never script `--ours`/`--theirs` across files |
+| Writing a git command in zsh with `$var:...` | Brace it: `"${old}:refs/heads/x"`. zsh reads `$old:r` as a modifier and silently changes the ref |
+| A hook runs tests that create git repos | Clear `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_WORK_TREE` in the hook first - inherited, they made a test set `core.bare=true` on the real repo. `references/shared-checkouts.md` section 1 |
+| First push of a new repo, or making one public | Share scan: `references/share-scan.md` (secrets, home paths, private addresses, hostnames from a private denylist) |
+| The user's GitHub graph does not show the commits | Author email not linked to their account. `references/shared-checkouts.md` section 2; rewriting needs their OK and `--force-with-lease` on their own branch only |
+| An automated loop or another session owns the checkout | Work in your own `git worktree`; never leave that checkout dirty. Section 3 |
+| `git push` rejected because another agent pushed to main | `git fetch`, read what arrived and whether a running job uses your files, then `git pull --rebase`, test, push. Section 4 |
+| Contributing to a repository you do not own | Read its `AGENTS.md`/`CONTRIBUTING.md` AI policy first; stop if AI contributions are not allowed. Section 5 |
+| About to say "pushed" | `git ls-remote` first (safety rule 10) |
+
+## Using Doc Hub
+
+There is no API or token limit on this model. Before writing a commit message or PR body
+in an unfamiliar repository, ask `agentaus_doc_hub` (scope `code`) "what are this repo's
+commit message, branch and PR conventions" and read the cited files; if the tool says the
+dataset is not ready, read `CONTRIBUTING.md` and `git log` directly.
+
+## References
+
+- `references/share-scan.md` - scan a whole history for secrets and machine, network or person specifics before a first push. Open it before pushing a new repo.
+- `references/shared-checkouts.md` - hooks and inherited git variables, GitHub author email, worktrees when a loop owns the checkout, another agent pushing to main, third-party AI policies. Open it when the table above points there.
