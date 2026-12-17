@@ -668,6 +668,7 @@ async def _handle_agentaus(
                     rlog(logging.WARNING, "repeat guard: dropped %d repeated tool call(s) - "
                          "out of rounds to correct them", dropped)
                     gone = {c.get("id") for c in _theirs if all(c is not k for k in kept)}
+                    dropped_names = repeat_guard.dropped_names(_theirs, kept)
                     _theirs = kept
                     if not _theirs and not mine:
                         if not repeat_retried:
@@ -677,9 +678,6 @@ async def _handle_agentaus(
                             repeat_retried = True
                             rlog(logging.WARNING, "repeat guard: re-asking once with a "
                                  "fresh instruction that names the dropped call(s)")
-                            dropped_names = ", ".join(
-                                f"{c.get('name')}({json.dumps(c.get('input'), sort_keys=True)[:120]})"
-                                for c in _theirs if all(c is not k for k in kept)) or "the repeated call"
                             payload = _with_tool_results(
                                 payload,
                                 [{"id": "repeat_continue", "name": "_repeat_continue",

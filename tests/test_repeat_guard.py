@@ -97,6 +97,17 @@ class Detection(unittest.TestCase):
             [rep, other], [(rep, repeat_guard.MARK + " ..."), (other, "malformed")])
         self.assertEqual((kept, dropped), ([other], 1))
 
+    def test_dropped_names_names_the_dropped_calls_from_their_arguments(self):
+        """Read off the list from before the drop, and off `arguments` (a JSON string on
+        the wire): reading the kept list, or `input`, always said "the repeated call"."""
+        rep = {"id": "r", "name": "Bash", "arguments": '{"command": "grep -n def_route server.py"}'}
+        other = self.call({"command": "ls"})
+        kept, _ = repeat_guard.drop_repeats(
+            [rep, other], [(rep, repeat_guard.MARK + " ..."), (other, "malformed")])
+        names = repeat_guard.dropped_names([rep, other], kept)
+        self.assertEqual(names, 'Bash({"command": "grep -n def_route server.py"})')
+        self.assertEqual(repeat_guard.dropped_names([other], [other]), "the repeated call")
+
 
 class EndToEnd(_Loop):
     """Through the bridge: the repeat is corrected, then dropped once rounds run out."""
@@ -178,6 +189,22 @@ class EndToEnd(_Loop):
                 self.assertEqual([b.get("name") for b in blocks if b["type"] == "tool_use"],
                                  ["Read"])
                 self.assertEqual(stop, "tool_use")
+
+    def test_the_auto_continue_names_the_dropped_call(self):
+        def behave(payload):
+            return {"tool_calls": [("Bash", GREP)]}
+
+        for stream, buffered in MODES:
+            with self.subTest(stream=stream, buffered=buffered):
+                settings.agentaus_self_review = buffered
+                stub = self.tool_stub(behave)
+                self.repeat_turn(stream)
+                told = [str(p.get("messages")) for p in stub.calls
+                        if "repeat_continue" in str(p.get("messages"))]
+                self.assertTrue(told, "the auto-continue re-ask was never sent")
+                self.assertIn("Dropped: Bash(", told[0])
+                self.assertIn("grep -n def_route server.py", told[0])
+                self.assertNotIn("the repeated call", told[0])
 
 
 class AgentausOnly(unittest.TestCase):

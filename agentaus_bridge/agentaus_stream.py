@@ -487,6 +487,7 @@ async def _unguarded_event_stream(
             rlog(logging.WARNING, "forwarding %d malformed tool call(s) - out of rounds",
                  len(broken))
             # A repeat is never forwarded: running it again is the loop being stopped.
+            before = theirs
             theirs, dropped = repeat_guard.drop_repeats(theirs, broken)
             if dropped:
                 rlog(logging.WARNING, "repeat guard: dropped %d repeated tool call(s) - out of "
@@ -499,9 +500,7 @@ async def _unguarded_event_stream(
                         repeat_retried = True
                         rlog(logging.WARNING, "repeat guard: re-asking once with a fresh "
                              "instruction that names the dropped call(s)")
-                        dropped_names = ", ".join(
-                            f"{c.get('name')}({json.dumps(c.get('input'), sort_keys=True)[:120]})"
-                            for c in theirs) or "the repeated call"
+                        dropped_names = repeat_guard.dropped_names(before, theirs)
                         payload = _with_tool_results(
                             payload,
                             [{"id": "repeat_continue", "name": "_repeat_continue",

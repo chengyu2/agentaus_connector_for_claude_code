@@ -120,3 +120,21 @@ def drop_repeats(calls: list, broken: list) -> tuple[list, int]:
     repeats = [c for c, message in broken if isinstance(message, str) and message.startswith(MARK)]
     kept = [c for c in calls if all(c is not r for r in repeats)]
     return kept, len(calls) - len(kept)
+
+
+def dropped_names(calls: list, kept: list) -> str:
+    """The calls in `calls` that `drop_repeats` left out of `kept`, as `name(arguments)`, for
+    the auto-continue instruction. `calls` must be the list from before the drop."""
+    shown = []
+    for call in calls:
+        if any(call is k for k in kept):
+            continue
+        raw = call.get("arguments")
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (TypeError, ValueError):
+                pass
+        args = raw if isinstance(raw, str) else json.dumps(raw, sort_keys=True, default=str)
+        shown.append(f"{call.get('name')}({args[:120]})")
+    return ", ".join(shown) or "the repeated call"
