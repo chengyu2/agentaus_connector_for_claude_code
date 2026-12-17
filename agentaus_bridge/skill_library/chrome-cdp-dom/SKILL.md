@@ -1,6 +1,6 @@
 ---
 name: chrome-cdp-dom
-description: On macOS, read and drive a web page in the user's already-logged-in Chrome by attaching to it over the Chrome DevTools Protocol (CDP) and reading the live DOM, CSS and element geometry directly - no OCR, no fresh login, no bot-triggering automation. Use when a page sits behind a login the user already has (banking, portals, admin consoles), when repeated automated logins are being blocked, or when you need to know exactly where elements are and what they contain before clicking.
+description: On macOS, read and drive a web page in the user's already-logged-in Chrome by attaching to it over the Chrome DevTools Protocol (CDP) - no OCR, no fresh login, no bot-triggering automation. Its `page_map.py` script prints a compact numbered map of the page (headings, visible controls with unique CSS selectors and positions, forms, main text) and saves the full sanitised page to Doc Hub for later search. Use when a page sits behind a login the user already has (banking, portals, admin consoles), when repeated automated logins are being blocked, or when you need to know exactly where elements are and what they contain before clicking.
 license: Apache-2.0
 metadata:
   adapted-for: agentaus
@@ -23,9 +23,13 @@ metadata:
   human pace is the whole point. A fresh automated login is what triggers bot blocks.
 - **Read the DOM, not the screen.** Use CDP to evaluate JavaScript in the live page:
   `document.querySelector`, `getComputedStyle`, `getBoundingClientRect`, `innerText`.
+- **Map the page; never dump it.** Run `page_map.py` (step 3) instead of printing
+  `outerHTML`, `innerHTML` or `document.body.innerText` whole. A raw dump floods your
+  context; the map is at most ~4,000 characters and names a selector for every control.
 - **Human pace.** Between actions, wait 1-3 seconds. Do not fire rapid-fire clicks or
   navigations. If a page shows a challenge or "verify it's you", stop and tell the user.
-- **Read-only until told otherwise.** Exploring (dumping DOM, positions, options) is safe.
+- **Read-only until told otherwise.** Exploring (mapping the page, reading positions and
+  options) is safe.
   Do not click submit/purchase/transfer buttons until the user explicitly asks.
 - **Never click** a prompt that saves a password, signs in, grants permissions, installs
   anything, or confirms a payment. Stop and ask the user.
@@ -58,10 +62,67 @@ curl -s http://localhost:9222/json | python3 -m json.tool
 
 Each tab has an `id` (the WebSocket target) and a `url`. Find the one for the site you need.
 
-### 3. Evaluate JavaScript in the live page
+### 3. Map the page with `page_map.py` (default first step)
 
-CDP's WebSocket endpoint lets you run arbitrary JS in the page. With Python + `websocket-client`
-(or `pychrome`, `websockets`):
+Run this right after listing tabs, and again after every click or navigation. The script
+is `scripts/page_map.py`, next to this file (`<skill-dir>` below is the base directory shown
+when this skill loaded); it needs only `python3` (standard library).
+
+```bash
+python3 <skill-dir>/scripts/page_map.py --port 9222 --tab "<tab id or url substring>"
+```
+
+1. Read the map on stdout. It holds:
+   - the title, URL, viewport size and scroll position;
+   - headings (`h1`-`h3`);
+   - visible interactive elements, numbered in document order, each with its tag, label,
+     a unique CSS selector in backticks, and its rect `@x,y wxh` in viewport coordinates,
+     plus `disabled`, `checked`/`unchecked` and `off-screen` flags;
+   - forms with field names, types and labels (never values);
+   - the main text blocks, trimmed.
+2. Act on an element by its selector: `document.querySelector('<selector>')`.
+3. The last line names the file the full page was saved to (see step 4). Add `--no-save`
+   when you only need the map again, for example right after a small in-page change.
+
+Options:
+
+- `--tab`: a tab `id` from `/json`, or a substring of its URL or title. Without it, the
+  first ordinary web page tab is mapped.
+- `--find "<text>"`: show only the elements, headings, form fields and text blocks that
+  contain the text (any case), with their selectors and their numbers from the full map.
+- `--no-save`: print the map only.
+
+Use `--find` to locate a control instead of reading a long map:
+
+- If you need the "Transfer" button -> `page_map.py --tab bank --find transfer --no-save`.
+- If the map ends with `... N more elements` -> narrow it with `--find`, not a dump.
+
+Exit status: `0` map printed, `2` nothing listening on the port (go back to step 1),
+`3` no tab matches `--tab`, `4` CDP or page error, `5` map printed but the save failed.
+Each error is one line on stderr.
+
+### 4. Questions about the full page: Doc Hub, later
+
+Unless `--no-save` is given, `page_map.py` writes the whole page to
+`~/.agentaus-bridge/doc-hub/pages/<host>/<UTC timestamp>-<slug>.md` (or under
+`$AGENTAUS_DOC_HUB_DIR/pages`). The file holds the URL and time, every element with its
+selector, the sanitised HTML (script bodies, field values and inline `on*` handlers
+removed) and the page's readable stylesheet text. The bridge syncs that folder into Doc Hub.
+
+- Search saved pages with the `agentaus_doc_hub` tool, scope `pages`, for questions about
+  a page captured earlier: "what did the statements page list", "which CSS rule styles the
+  nav".
+- **Doc Hub ingest takes many minutes, so a page you just captured is not searchable
+  yet.** For the current page, use `page_map.py --find` or one targeted `Runtime.evaluate`
+  (step 5), never a whole-page dump.
+- Do not open the saved file whole in your context either; it is the dump the map spares
+  you.
+
+### 5. Targeted JavaScript in the live page
+
+For anything the map does not answer, evaluate one narrow expression. CDP's WebSocket
+endpoint runs JS in the page. With Python + `websocket-client` (or `pychrome`,
+`websockets`):
 
 ```python
 import json, websocket
@@ -76,63 +137,43 @@ def evaluate(expr):
     }))
     return json.loads(ws.recv())["result"]["result"].get("value")
 
-# Page title and URL
-print(evaluate("document.title"))
-print(evaluate("location.href"))
+# One element, by the selector the map gave you
+print(evaluate("document.querySelector('#signin').getBoundingClientRect().toJSON()"))
+print(evaluate("getComputedStyle(document.querySelector('#signin')).backgroundColor"))
 
-# Visible text (what a human sees)
-print(evaluate("document.body.innerText"))
-
-# All clickable elements with positions and computed styles
-print(evaluate("""JSON.stringify(
-  [...document.querySelectorAll('a, button, input[type=submit], [role=button]')]
-    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
-    .map(e => {
-      const r = e.getBoundingClientRect();
-      const cs = getComputedStyle(e);
-      return {
-        tag: e.tagName, id: e.id, cls: e.className,
-        text: (e.innerText || e.value || '').trim().slice(0, 80),
-        href: e.href || '',
-        x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height),
-        bg: cs.backgroundColor, color: cs.color, display: cs.display
-      };
-    })
-)"""))
+# One container's text, not the whole body
+print(evaluate("document.querySelector('#statements').innerText.slice(0, 2000)"))
 ```
 
-### 4. Read the DOM and CSS to understand the page
-
-- **Structure:** `document.querySelector('main').outerHTML.slice(0, 5000)` or the relevant
-  container's `innerHTML`.
-- **Computed style of a specific element:** `getComputedStyle(document.querySelector('#id')).cssText`
-  or individual properties (`backgroundColor`, `color`, `display`, `position`).
+- **Computed style of a specific element:** `getComputedStyle(document.querySelector('#id'))`
+  and the properties you need (`backgroundColor`, `color`, `display`, `position`).
 - **Element geometry:** `document.querySelector('#id').getBoundingClientRect()` gives exact
   pixel coordinates for clicking.
-- **Form controls:** enumerate `input, select, [role=radio], [role=checkbox], label` with
-  their `type`, `name`, `value`, `checked`, `disabled` and visibility.
+- **Structure of one region:** the relevant container's `outerHTML`, sliced
+  (`.slice(0, 3000)`), never `document.documentElement.outerHTML`.
 - **Hidden vs visible:** an element with `display:none`, `visibility:hidden`, `opacity:0`,
-  or a zero-size rect is not what the user sees. Filter on the rect and computed style.
+  or a zero-size rect is not what the user sees. The map already leaves these out.
+- **Not in the map:** elements inside shadow roots and iframes. Reach them through the
+  host element's `shadowRoot` or the frame's own target in `/json`.
 
-### 5. Click and interact at human pace
+### 6. Click and interact at human pace
 
 Use CDP to dispatch real input events (or `element.click()` for simple cases), then wait:
 
 ```python
-# Click the element whose text you found
+# Click the element by the selector page_map.py printed for it
 evaluate("""(() => {
-  const el = [...document.querySelectorAll('a, button')]
-    .find(e => (e.innerText || '').includes('My investments'));
+  const el = document.querySelector('#my-investments');
   if (el) el.click();
   return el ? 'clicked' : 'not found';
 })()""")
 time.sleep(2)   # human pace
 ```
 
-After every navigation or click, re-read the DOM (step 3-4) before acting again. Expect a
+After every navigation or click, run `page_map.py` again (step 3) before acting. Expect a
 challenge or prompt after any step; if one appears, stop and tell the user.
 
-### 6. If CDP is unavailable
+### 7. If CDP is unavailable
 
 - If the port will not bind, or the user cannot restart Chrome, fall back to AppleScript
   accessibility queries (see the `browser-download` skill) or ask the user to read what is
