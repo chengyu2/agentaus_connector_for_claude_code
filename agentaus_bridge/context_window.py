@@ -78,6 +78,12 @@ def _calibrate_from_usage(body: dict, usage: dict | None) -> None:
     calibrator.observe(counted, reported)
 
 
+# What the two notices below start with: report_check.py reads them off a sent request to know
+# that this bridge has taken older messages out of what the model sees.
+SUMMARY_NOTICE = "[Earlier conversation summary - the "
+TRIM_NOTICE = "oldest message(s) of this conversation were removed"
+
+
 def _with_summary(system, summary: str, replaced: int):
     """Fold the summary into the system prompt, replacing the messages it stands for."""
     notice = (

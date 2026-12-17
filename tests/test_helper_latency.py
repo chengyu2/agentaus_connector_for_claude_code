@@ -288,7 +288,7 @@ class TheGroundingCheckStartsBesideTheStallCheck(TheFirstCallDoesNotWaitForThePl
         settings.agentaus_finish_gate = True
         replies = []
 
-        async def items(client, body, reply, cwd):
+        async def items(client, body, reply, cwd, sent=None):
             replies.append(reply)
             return "<correction>\n- tests/test_io.py still fails\n</correction>" \
                 if len(replies) == 1 else ""

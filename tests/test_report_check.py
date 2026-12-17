@@ -71,6 +71,16 @@ class ReportCheck(unittest.TestCase):
         self.assertEqual(self.check(compacted), "")
         self.assertEqual(self.asked, [])
 
+    def test_the_bridges_own_compaction_counts_too(self):
+        from agentaus_bridge import context_window
+        b = body("Fix io", "Now finish it", cwd=self.cwd)
+        summarised = {"system": context_window._with_summary("You are an agent.", "s", 900)}
+        trimmed = {"system": context_window._with_trim_notice(
+            [{"type": "text", "text": "You are an agent."}], 1369)}
+        self.assertEqual(report_check.report_datasets(b, self.cwd, summarised), ["rep1"])
+        self.assertEqual(report_check.report_datasets(b, self.cwd, trimmed), ["rep1"])
+        self.assertEqual(report_check.report_datasets(b, self.cwd, {"system": "plain"}), [])
+
     def test_an_open_item_the_reply_skips_sends_the_turn_back_once(self):
         b = body(SUMMARY, "Now finish the io work", cwd=self.cwd)
         self.verdict = "- tests/test_io.py still fails [Agent \"fix io\"]"
@@ -81,6 +91,7 @@ class ReportCheck(unittest.TestCase):
         self.assertEqual(ids, ["rep1"])
         self.assertIn("Now finish the io work", question)    # the latest request
         self.assertIn("All done.", self.judged[0])
+        self.assertEqual(len(self.judged), report_check.JUDGES)
         self.assertIn("no API or token limit", question)
         self.assertEqual(self.check(b), "")                  # once per user message
         b["messages"].append({"role": "user", "content": "And the docs"})
@@ -92,6 +103,16 @@ class ReportCheck(unittest.TestCase):
         self.assertEqual(self.judged, [])                    # no judge call needed
         self.found, self.verdict = "- x is open", "**NONE**"
         self.assertEqual(self.check(body(SUMMARY, "b", cwd=self.cwd)), "")
+
+    def test_an_item_is_kept_only_when_most_judges_name_it(self):
+        a = "- tests/test_io.py::test_unicode still fails [Agent \"fix io\"]"
+        b = "- the README still names the old flag [Agent \"docs\"]"
+        self.assertEqual(report_check.vote([a, a + "\n" + b, "NONE"]),
+                         ['tests/test_io.py::test_unicode still fails [Agent "fix io"]'])
+        self.assertEqual(report_check.vote(["NONE", b, "**NONE**"]), [])
+        self.assertEqual(report_check.vote([b]), [b[2:]])           # one judge answered
+        self.assertEqual(report_check.vote([b, "NONE"]), [])          # two answered: both needed
+        self.assertEqual(report_check.vote([]), [])
 
     def test_a_failure_never_breaks_the_turn(self):
         self.found = RuntimeError("Doc Hub down")

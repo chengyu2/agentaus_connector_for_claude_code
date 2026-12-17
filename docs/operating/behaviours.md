@@ -23,9 +23,10 @@ After Claude Code compacts a conversation, the helpers' reports from before it a
 in it. Just before such a main loop ends its turn, the report check (`AGENTAUS_REPORT_CHECK`)
 searches the repository's Doc Hub reports for open items about the latest request: a
 failing test, a part left unbuilt, a follow-up a helper said remains. A judge then keeps the
-ones the reply neither handles nor mentions. If any are left, the turn goes back once with
-them listed. It is two Agentaus calls (about 10-20 s), once per user message. It runs only
-after a compaction, and only when the reports dataset has something ingested. It never asks
+ones the reply neither handles nor mentions. Three judges vote, and an item counts only when
+two name it. If any are left, the turn goes back once with them listed. It is four Agentaus
+calls (one search, three judges at once; 10-90 s depending on load), once per user message.
+It runs only after a compaction (Claude Code's, or the bridge's own), and only when the reports dataset has something ingested. It never asks
 Doc Hub about the code just edited, because the index lags it by up to an hour.
 
 ## Distillation

@@ -649,11 +649,12 @@ async def _unguarded_event_stream(
             # report_check.py.
             reply = "".join(pending)
             if settings.agentaus_report_check and reply.strip() and report_check.report_datasets(
-                    received, working_directory_of(received)):
+                    received, working_directory_of(received), payload):
                 yield progress("checking the helpers' reports for open items")
                 box = {}
                 async for beat in _waiting(report_check.open_items(
-                        client, received, reply, working_directory_of(received)), builder, box):
+                        client, received, reply, working_directory_of(received), payload),
+                        builder, box):
                     yield beat
                 if box.get("value"):
                     corrections += 1
