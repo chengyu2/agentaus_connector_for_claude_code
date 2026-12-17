@@ -24,7 +24,7 @@ import types
 import unittest
 from pathlib import Path
 
-ULTRA = Path(__file__).resolve().parents[1] / "abbench" / "ultra"
+ULTRA = Path(__file__).resolve().parent
 sys.path.insert(0, str(ULTRA))
 import loop  # noqa: E402
 import ultra  # noqa: E402

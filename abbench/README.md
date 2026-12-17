@@ -52,3 +52,15 @@ first, so they work from any checkout they are committed in.
   on any machine. Point `AB_RUNS` somewhere persistent if the home directory is not.
 - Committed results under `abbench/results/` and `abbench/report/` are history; rerunning
   on a different machine writes to `AB_RUNS`, not over them.
+
+## Testing the harness
+
+`ultra/test_loop.py` tests `ultra/loop.py`, `ultra.py`'s run hardening and the graders.
+It is not part of the bridge's suite under `tests/`; run it from the repository root:
+
+```bash
+.venv/bin/python -m unittest discover -s abbench/ultra
+```
+
+The grader tests skip unless `~/agentaus_ultra_runs/_fixtures` exists (`ultra.py` sets
+it up).

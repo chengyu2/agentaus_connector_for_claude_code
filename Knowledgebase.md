@@ -70,7 +70,7 @@ only add latency and noise.
 | `agentaus_bridge/` | The package: 38 Python modules, ~800 KB. The connector itself. |
 | `agentaus_bridge/graphs/` | `solve.js`, `dynamic.js` (the agent-graph scripts), `skills/` (8 markdown skill files). |
 | `agentaus_bridge/skill_library/` | 9 bundled skills adapted from Anthropic's plugins, with LICENSE and NOTICE. |
-| `tests/` | 48 `.py` test files (1070 test functions) + 2 `.mjs` graph dry-runs + `integration_test.py` + `smoke_test.py` + `conftest.py` + `stub_server.py` + `xml_style.py`. |
+| `tests/` | 68 `.py` test files (1454 test functions) + 2 `.mjs` graph dry-runs + `integration_test.py` + `smoke_test.py` + `conftest.py` + `stub_server.py` + `windows_os.py` + `xml_style.py`. The benchmark harness's own tests live beside it, in `abbench/ultra/test_loop.py`. |
 | `benchmarks/` | Thin benchmark harness: `run.py`, `harness.py`, `baselines.py`, `humaneval.py`, `retrieval.py`, `injection.py`, `documents.py`, `coverage.py`, `data/`, `results/`. |
 | `abbench/` | The heavy A/B harness: Opus vs Agentaus through the real Claude Code CLI. `ab.py`, `bridges.sh`, round scripts, `ultra/`, `results/`, `report/`. |
 | `.claude/skills/` | 10 project skills (analyse-data, bridge-diagnose, find-in-code, investigate, multi-step-work, read-documents, repo-survey, research, search-exhaustively, tender-evidence). |
@@ -811,7 +811,7 @@ back into the conversation carries a path that no longer resolves. Two functions
 **`symbols.py`** drives `outline.py`'s tree-sitter integration (`symbols.outline_of`,
 `symbols.language_for`) — the exact declaration index used to make search aim. `text.py`
 does not itself hold `chunk_text` (that's in `translate.py`) or the token estimators
-(`tokens.py`); the repo's `tests/test_identifiers.py` enforces that identifiers survive
+(`tokens.py`); the repo's `tests/test_text.py` enforces that identifiers survive
 summarisation byte-for-byte.
 
 ---
@@ -940,14 +940,12 @@ bridge library names are served; a same-named project skill stays the client's.
 
 ## 18. Tests — `tests/`
 
-**48 `.py` test files, 1070 test functions** (measured by AST parse), all offline unit tests
-(stubbed fakes, mocked `agent()`), except a set marked network. Nine highest-density files:
-`test_ultracode` (143), `test_thinking` (59), `test_tools` (52), `test_installer` (52),
-`test_benchmark_tasks` (43), `test_bridge_robust` (40), `test_loop` (38), `test_augment` (37),
-`test_compact` (36) — with `test_context_economy` (36) tying at ninth (the raw `grep -c "def test_"`
-count is 1077: 7 matches are string literals inside data values rather than functions, while the
-10 `async def test_` hits are real methods inside classes — so 1077 − 7 = 1070 genuine test
-functions). The
+**68 `.py` test files, 1454 test functions** (measured by AST parse, 2026-12-17), all offline unit tests
+(stubbed fakes, mocked `agent()`), except a set marked network. Highest-density files:
+`test_ultracode` (149), `test_tools` (90), `test_thinking` (59), `test_installer` (55),
+`test_context_economy` (47), `test_compact` (45), `test_benchmark_tasks` (43), `test_bridge_robust` (40),
+`test_augment` (37). The benchmark harness's tests (`test_loop`, 38) moved to
+`abbench/ultra/test_loop.py`; run them with `python -m unittest discover -s abbench/ultra`. The
 two new files from this branch, `test_status` (31) and `test_notify` (14), do not crack the top
 nine — they are gathered under "Status/notify (this branch)" in the by-area list below. See §8
 for the compaction timeout (`AGENTAUS_COMPACT_TIMEOUT`) these exercise alongside `test_compact`.
@@ -957,8 +955,7 @@ By area:
 - **Translation:** `test_translate` (25), `test_models` (5, network-light), `test_passthrough`
   (2, network), `test_harmony` (14), `test_thinking` (59), `test_schema` (18), `test_markdown_prompts` (23), `xml_style.py` (a helper pinning a test module to the XML prompt layout).
 - **Compaction/context:** `test_compact` (36), `test_augment` (37), `test_context_economy` (36),
-  `test_context_limit` (13), `test_auto_trim` (7), `test_identifiers` (9, identifiers must survive
-  summarisation byte-for-byte), `test_tokens` (12), `test_live_tokens` (8, network).
+  `test_context_limit` (13), `test_auto_trim` (7), `test_tokens` (12), `test_live_tokens` (8, network).
 - **Concurrency/stall:** `test_throttle` (16), `test_responsiveness` (14), `test_stall` (6),
   `test_attribution` (13, commits credit Agentaus not Claude).
 - **Search/grounding:** `test_tools` (52), `test_grounding` (19), `test_dedup` (18, two phrasings
@@ -974,15 +971,15 @@ By area:
 - **Robustness:** `test_retry` (24), `test_bridge_robust` (40), `test_crash_fixes` (8, from a day
   of benchmark logs), `test_repair_focus` (17, through the real Claude Code binary),
   `test_logging` (10, logging must suffice to diagnose a stall), `test_benchmark_tasks` (43,
-  tests the harness itself — a scorer's bugs look like model failures), `test_loop` (38),
-  `test_ultracode` (143), `test_pick` (15 — the graph's change picker), `test_text` (10), `test_syntax`
+  tests the harness itself — a scorer's bugs look like model failures),
+  `test_ultracode` (143), `test_pick` (15 — the graph's change picker), `test_text` (17, including identifiers surviving summarisation byte-for-byte), `test_syntax`
   (15).
 - **Live scripts:** `integration_test.py` (end-to-end vs a running bridge + real Agentaus;
   mid-session model switching, window overflow, tool round-trips, streaming; costs real
   tokens), `smoke_test.py` (plain completion, streaming sequence, tool round trip).
 - **Support helpers:** `tests/conftest.py` (pytest fixtures) and `tests/stub_server.py` (a stub
   HTTP endpoint for tests that do not need a real bridge) — not test modules, not counted in
-  the 48 test files.
+  the 68 test files.
 - **Graph dry-runs:** `graph_dry_run.mjs` (schema-shaped answers from a mock agent, a null
   every 17th call to exercise backups), `graph_dynamic_dry_run.mjs` (mock answering in each
   skill's Markdown, dropping every 13th call, failing one check so backups/redo/merge run).

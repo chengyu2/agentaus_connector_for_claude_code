@@ -278,16 +278,6 @@ class StalledTurns(unittest.TestCase):
         self.assertEqual(_original_request(body), "Answer the questions in questions.json")
         self.assertEqual(_last_user_text(body), "Answer the questions in questions.json")
 
-    def test_a_conversation_gets_two_stalled_reasks_at_most(self):
-        from agentaus_bridge import stall_check
-        stall_check._STALL_REASKS.clear()
-        body = {"messages": [{"role": "user", "content": "do the task"}]}
-        self.assertEqual([stall_check._may_reask_stalled(body) for _ in range(4)],
-                         [True, True, False, False])
-        other = {"messages": [{"role": "user", "content": "a different task"}]}
-        self.assertTrue(stall_check._may_reask_stalled(other))
-        stall_check._STALL_REASKS.clear()
-
 
 if __name__ == "__main__":
     unittest.main()

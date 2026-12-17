@@ -94,6 +94,10 @@ class _Base(unittest.TestCase):
         upstream_http._reset_learned_limit()
         self._saved_explicit = settings.max_input_tokens_is_explicit
         settings.max_input_tokens_is_explicit = True
+        # The stub answers every request with an error, so the real one-second retry
+        # backoff would make this file sleep for half a minute.
+        self._saved_backoff = settings.retry_backoff_seconds
+        settings.retry_backoff_seconds = 0.01
 
     def tearDown(self) -> None:
         from agentaus_bridge.config import settings
@@ -104,6 +108,7 @@ class _Base(unittest.TestCase):
             settings.agentaus_max_input_tokens,
         ) = self._saved
         settings.max_input_tokens_is_explicit = self._saved_explicit
+        settings.retry_backoff_seconds = self._saved_backoff
         upstream_http._reset_learned_limit()
 
     def _post(self, text: str, stream: bool, max_tokens: int = 64):
@@ -265,28 +270,19 @@ class TestInBandErrorSurfacing(_Base):
         settings.agentaus_max_input_tokens = 0  # bypass the guard to reach the stub
 
     def test_streaming_in_band_error_reaches_the_client(self):
-        body = self._post("hi", stream=True).text
-
-        self.assertIn("error", body.lower(), "the error vanished from the stream")
-        self.assertIn("max_model_len", body, "the upstream reason must survive")
-        self.assertIn("message_stop", body, "stream must still terminate")
-
-    def test_streaming_error_is_not_an_empty_success(self):
         """The exact regression: message_start -> message_stop with no content."""
         body = self._post("hi", stream=True).text
 
+        self.assertIn("max_model_len", body, "the upstream reason must survive")
+        self.assertIn("message_stop", body, "stream must still terminate")
         has_error_event = "event: error" in body or '"type": "error"' in body
         self.assertTrue(has_error_event, f"no error event in stream:\n{body[:400]}")
+        self.assertIn("/model opus", body, "an over-length error must name a working recovery")
 
     def test_buffered_in_band_error_reaches_the_client(self):
         body = self._post("hi", stream=False).text
 
         self.assertIn("max_model_len", body)
-
-    def test_context_error_includes_guidance(self):
-        body = self._post("hi", stream=True).text
-
-        self.assertIn("/model opus", body, "an over-length error must name a working recovery")
 
 
 class TestCanonicalOverLengthWording(_Base):

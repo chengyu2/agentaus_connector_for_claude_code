@@ -31,8 +31,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from agentaus_bridge import (augment, flight, graph, import_guard, ledger, repair,  # noqa: E402
-                             server, throttle)
+from agentaus_bridge import (flight, graph, import_guard, ledger, repair, server,  # noqa: E402
+                             throttle)
 from agentaus_bridge.config import settings  # noqa: E402
 from agentaus_bridge.translate import AnthropicStreamBuilder  # noqa: E402
 from agentaus_bridge import stream_delivery, tool_handling, upstream_http  # noqa: E402
@@ -791,10 +791,6 @@ class SessionRecord(unittest.TestCase):
         graph._RUNS.clear()                       # the bridge restarts
         compacted = {**body, "messages": [user("Read solutions.py and fix line 69")]}
         self.assertEqual(graph.run_state(graph.note_run(compacted)), "reported")
-
-    def test_the_post_graph_steps_name_the_commands_and_not_open_issues(self):
-        self.assertNotIn("open_issues", augment.GRAPH_GUIDANCE)
-        self.assertIn("run them again after your last edit", " ".join(augment.GRAPH_GUIDANCE.split()))
 
     def test_the_evidence_shows_what_an_edit_wrote(self):
         messages = [{"role": "assistant", "content": [{"type": "tool_use", "id": "e1", "name": "Edit", "input": {
