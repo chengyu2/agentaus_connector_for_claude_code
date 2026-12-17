@@ -1354,7 +1354,8 @@ tool.
 </reply>
 
 <question>
-Which one is the reply? Judge against the request and what the agent already ran: if
+Which one is the reply? Judge against the request (its latest message, when it
+gives more than one) and what the agent already ran: if
 the tools it ran have already done what the request asks - the file written, the command
 run - a reply saying so is an ANSWER, however short.
 

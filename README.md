@@ -1156,6 +1156,9 @@ Some changes keep a turn from ending early or wrong, each at no cost unless it f
 - **Finish gate** (`AGENTAUS_FINISH_GATE`): before a turn ends on prose, re-ask once when
   a file the request named does not exist, code was edited and nothing ran since, or the
   last test run still failed. An `import` of the edited module does not count as a run.
+- **Report check** (`AGENTAUS_REPORT_CHECK`): in a conversation Claude Code has compacted,
+  before the main loop ends its turn, search the helpers' Doc Hub reports for open items the
+  reply neither handles nor mentions, and re-ask once if there are any.
 - **Undefined names** (`AGENTAUS_NAME_CHECK`): after an edit to a `.py` file, the edit's
   result says which names it left undefined in the functions it touched, until they are
   defined. A parameter renamed in the signature and left under its old name in the body
@@ -1224,6 +1227,7 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_PROMPT_DIET` | `true` | A shorter prompt: see [Speed](#speed-fewer-and-cheaper-agentaus-calls). |
 | `AGENTAUS_TEMPERATURE` | `0.2` | Sampling temperature for main-loop calls. Empty sends none; `client` forwards Claude Code's |
 | `AGENTAUS_FINISH_GATE` | `true` | Re-ask a turn that ends with a requested file missing, an edit never run, or tests still failing |
+| `AGENTAUS_REPORT_CHECK` | `true` | After a compaction, re-ask a main-loop turn whose reply skips open items its helpers reported (from Doc Hub). Runs only when `AGENTAUS_FINISH_GATE` is on |
 | `BRIDGE_RATE_LIMIT_MAX_DELAY` | `20` | Ceiling on the wait after an HTTP 429, which is a rate window rather than an outage. Each wait falls between half the ceiling and the ceiling; values under 1 count as 1 |
 | `AGENTAUS_SUBAGENTS_FOLLOW_SESSION` | `true` | A subagent runs on the model its session's main loop is on |
 | `AGENTAUS_COAUTHOR` | `Agentaus <theteam@trellisdata.com>` | The `Co-Authored-By:` line commits on Agentaus turns end with. See [Commit credit](#commit-credit) |

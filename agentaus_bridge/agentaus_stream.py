@@ -17,6 +17,7 @@ from . import gate
 from . import graph
 from . import poll_compact
 from . import repeat_guard
+from . import report_check
 from . import harmony
 from . import helper_calls
 from . import ledger
@@ -529,7 +530,7 @@ async def _unguarded_event_stream(
                 async with gate.hold("refusal check", "urgent"):
                     return await helper_calls._agentaus_summarise(
                         client, CLASSIFY_REFUSAL_INSTRUCTION.format(
-                            request=_original_request(received)[:4000],
+                            request=stall_check.judge_request(received),
                             ran=ledger.render(original.get("messages") or [], limit=40)
                             or "(nothing yet)",
                             answer=_head_and_tail(answer_so_far, 2500, 1500))
@@ -642,6 +643,32 @@ async def _unguarded_event_stream(
                     speculative = None
                 pending = []
                 continue
+
+            # The helpers' reports a compaction took out of the conversation: open items
+            # the reply neither handles nor mentions. Once per user message; see
+            # report_check.py.
+            reply = "".join(pending)
+            if settings.agentaus_report_check and reply.strip() and report_check.report_datasets(
+                    received, working_directory_of(received)):
+                yield progress("checking the helpers' reports for open items")
+                box = {}
+                async for beat in _waiting(report_check.open_items(
+                        client, received, reply, working_directory_of(received)), builder, box):
+                    yield beat
+                if box.get("value"):
+                    corrections += 1
+                    rlog(logging.WARNING, "report check: open items from helpers' reports; "
+                         "re-asking before the turn ends")
+                    yield progress("re-asking: helpers reported open items the reply skips")
+                    payload = {**payload, "messages": list(payload.get("messages") or []) + [
+                        {"role": "assistant", "content": reply[:2000] or "Done."},
+                        {"role": "user", "content": box["value"]},
+                    ]}
+                    if speculative is not None:
+                        speculative[1].cancel()
+                        speculative = None
+                    pending = []
+                    continue
 
         if mine:
             # Out of rounds. These must not be emitted: Claude Code has never heard of

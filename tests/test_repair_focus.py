@@ -263,6 +263,24 @@ class StalledTurns(unittest.TestCase):
         self.assertIn("Write answers.json -> ok", prompt)
         self.assertIn("STALLED", prompt)
 
+    def test_the_judge_measures_against_the_latest_message(self):
+        from agentaus_bridge import stall_check
+        one = {"messages": [{"role": "user", "content": "Write answers.json"}]}
+        self.assertEqual(stall_check.judge_request(one), "Write answers.json")
+        body = {"messages": [
+            {"role": "user", "content": "Show the helpers in the agent map"},
+            {"role": "assistant", "content": "Done."},
+            {"role": "user", "content": "Now prime Doc Hub at install time"}]}
+        text = stall_check.judge_request(body)
+        self.assertLess(text.index("Now prime Doc Hub"), text.index("Show the helpers"))
+        self.assertIn("Judge the reply against this", text)
+        self.assertIn("Background only", text)
+        long_ask = "Build it. " + "detail " * 2000 + "Then write report.md."
+        body["messages"][-1]["content"] = long_ask
+        text = stall_check.judge_request(body)
+        self.assertIn("Then write report.md.", text)       # the end survives the cut
+        self.assertLess(len(text), 6000)
+
     def test_the_request_is_what_the_user_typed(self):
         from agentaus_bridge.conversation_text import _last_user_text, _original_request
         body = {"messages": [

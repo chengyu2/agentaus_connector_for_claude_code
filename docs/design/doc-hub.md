@@ -130,6 +130,18 @@ that generation. `graph.prepare` adds the cached overview as `args.overview`. It
 Doc Hub, because `prepare` runs inside the request handler. `graphs/dynamic.js` puts the
 overview in every role's prompt under `## Codebase overview (Doc Hub)`.
 
+## The report check at the end of a compacted turn
+
+`report_check.py` is the one stop check that asks Doc Hub. After Claude Code compacts a
+conversation, the helpers' reports from before the compaction are gone from it. Before the
+main loop ends a turn, it searches the reports dataset for open items about the latest
+request. A judge then keeps the ones the reply neither handles nor mentions, and the turn
+goes back once if any are left.
+
+The other stop checks do not use Doc Hub, on purpose. They judge what the turn just did,
+and the index lags that by up to an hour. Asked about fresh edits, it would call finished
+work unfinished.
+
 ## Limits
 
 - **It lags.** The first ingest of a codebase takes 20-40 minutes or more. Edits since the last

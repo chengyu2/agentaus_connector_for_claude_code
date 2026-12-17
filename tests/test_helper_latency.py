@@ -283,6 +283,25 @@ class TheGroundingCheckStartsBesideTheStallCheck(TheFirstCallDoesNotWaitForThePl
         self.assertLess(cancelled[0], mains[1],
                         "the first answer's check kept running into the re-ask")
 
+    def test_open_items_from_helper_reports_send_the_turn_back_once(self):
+        from agentaus_bridge import report_check
+        settings.agentaus_finish_gate = True
+        replies = []
+
+        async def items(client, body, reply, cwd):
+            replies.append(reply)
+            return "<correction>\n- tests/test_io.py still fails\n</correction>" \
+                if len(replies) == 1 else ""
+
+        with mock.patch.object(finish, "finish_gate", return_value=("", "", False)), \
+                mock.patch.object(report_check, "report_datasets", return_value=["rep1"]), \
+                mock.patch.object(report_check, "open_items", items):
+            self._turns([after_tool()])
+        mains = [c for c in CALLS if c["kind"] == "main"]
+        self.assertEqual(len(mains), 2, "the report check did not re-ask")
+        self.assertEqual(len(replies), 2)
+        self.assertIn("The bug was in f", replies[0])
+
     # The planner tests do not apply here.
     test_the_first_call_goes_out_before_the_plan_is_written = None
     test_the_plan_joins_the_next_request_of_the_turn = None

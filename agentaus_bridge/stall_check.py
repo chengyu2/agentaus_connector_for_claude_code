@@ -6,7 +6,8 @@ import hashlib
 from collections import OrderedDict
 
 from .augment import announces_a_step, awaiting_background, could_be_a_refusal, working_directory_of
-from .conversation_text import _last_user_text, _original_request, is_summary_request
+from .conversation_text import (_head_and_tail, _last_user_text, _original_request,
+                                is_summary_request)
 from .translate import has_unseen
 
 
@@ -39,6 +40,25 @@ _STALL_ANNOUNCED_PER_MESSAGE = 40
 def _stall_key(body: dict) -> str:
     return hashlib.sha256((_original_request(body) + "\x00"
                            + (working_directory_of(body) or "")).encode()).hexdigest()
+
+
+def judge_request(body: dict, limit: int = 4000) -> str:
+    """The request the stall judge measures a reply against: the user's latest message.
+
+    It used to be the conversation's first message. In a long session that is a task from
+    hours earlier: a reply finishing "now add install-time priming" was judged against
+    "show the agents in the map", so a finished turn could read as stalled and an
+    unfinished one as done. The first message stays, shortened, as background - after a
+    compaction it is the summary, which holds the task's history. Long messages keep their
+    start and end, where the ask and its last instruction usually are."""
+    first, latest = _original_request(body), _last_user_text(body)
+    if not latest or latest == first:
+        return _head_and_tail(first, limit * 5 // 8, limit * 3 // 8)
+    return ("The user's latest message - the task this turn answers. Judge the reply "
+            "against this:\n" + _head_and_tail(latest, limit * 5 // 8, limit * 3 // 8)
+            + "\n\nEarlier, the conversation began with the message below. Background "
+            "only: it may be done already, or replaced by the latest message.\n"
+            + _head_and_tail(first, 600, 400))
 
 
 def _tool_calls_made(body: dict) -> int:

@@ -11,12 +11,22 @@ of written to the file, a whole R script printed instead of written and run. The
 baseline lost 8 of 15 MMLU-Pro batches this way.
 
 The judge that used to ask only "is this a refusal?" now has three verdicts - REFUSAL,
-STALLED, ANSWER - and sees the request the conversation started with and the ledger of
-tools already run, so "answers.json written" after a Write reads as done. A stalled turn
+STALLED, ANSWER - and sees the user's latest message (with the conversation's first one,
+shortened, as background) and the ledger of tools already run, so "answers.json written" after a Write reads as done. A stalled turn
 is told to take the remaining step of the user's task and to write nothing else. At most
 two re-asks per conversation: the first version of this judge had none, called finished
 turns stalled 76 times in one run, and pushed one session into writing notes in the
-user's Claude memory folder.
+user's Claude memory folder. It used to judge against the conversation's first message,
+which in a long session is a task from hours earlier.
+
+After Claude Code compacts a conversation, the helpers' reports from before it are no longer
+in it. Just before such a main loop ends its turn, the report check (`AGENTAUS_REPORT_CHECK`)
+searches the repository's Doc Hub reports for open items about the latest request: a
+failing test, a part left unbuilt, a follow-up a helper said remains. A judge then keeps the
+ones the reply neither handles nor mentions. If any are left, the turn goes back once with
+them listed. It is two Agentaus calls (about 10-20 s), once per user message. It runs only
+after a compaction, and only when the reports dataset has something ingested. It never asks
+Doc Hub about the code just edited, because the index lags it by up to an hour.
 
 ## Distillation
 

@@ -757,6 +757,13 @@ class Settings:
     agentaus_finish_gate: bool = field(
         default_factory=lambda: _bool("AGENTAUS_FINISH_GATE", True)
     )
+    # Before a compacted main loop ends: search its helpers' Doc Hub reports for open items
+    # the reply neither handles nor mentions, and send it back once if there are any.
+    # Two Agentaus calls, only when the conversation was compacted and reports are indexed.
+    # See report_check.py.
+    agentaus_report_check: bool = field(
+        default_factory=lambda: _bool("AGENTAUS_REPORT_CHECK", True)
+    )
     # Once the turn has written a large file, the system prompt asks for Edits to it
     # rather than whole-file rewrites (each one minutes of generation on Agentaus).
     agentaus_rewrite_nudge: bool = field(
