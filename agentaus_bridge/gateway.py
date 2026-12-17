@@ -42,6 +42,9 @@ async def forward(request: Request, path: str, client: httpx.AsyncClient) -> Res
         return JSONResponse({"error": {"message": "the Agentaus pass-through serves local "
                                                   "programs only"}}, status_code=403)
     headers = {k: v for k, v in request.headers.items() if k.lower() in _FORWARD}
+    # The caller's own encoding, or none: httpx would otherwise ask for gzip, and the raw
+    # bytes go back as they came, to a caller that never asked for gzip.
+    headers.setdefault("accept-encoding", "identity")
     if not any(k.lower() == "authorization" for k in headers) and settings.agentaus_api_key:
         headers["Authorization"] = f"Bearer {settings.agentaus_api_key}"
     started = time.monotonic()
