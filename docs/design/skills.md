@@ -132,6 +132,11 @@ plugins (attribution in its `NOTICE`), rewritten for this model in annotated Mar
 | `address-pr-feedback` | Written here: fix every review comment on a PR - a script lists reviews and threads (flagging outdated ones, since a re-pasted old review was once fixed twice) and saves them for Doc Hub, then fix, test, prove remote head, CI and mergeability, and reply per comment with the fixing SHA |
 | `macos-app-build-install` | Written here (macOS): build a Tauri or Xcode app, sign it with one stable identity so privacy grants survive rebuilds, install, relaunch and prove the running process is the new build - scripts for install-and-verify and a self-signed identity in its own keychain |
 | `infrastructure-as-code` | Written here: Terraform/OpenTofu and similar - `init`, `fmt`, `validate`, `plan` only; never `apply`, `destroy`, `import` or state surgery; never bypass a state lock; every destroy and replace read out to the user |
+| `research-report` | Written here: a long-form, multi-source cited report - parallel helpers per sub-question, a claims table, one gap round, a separate writer, and a verification pass that re-opens each load-bearing source. For a quick sourced answer, `research` |
+| `cited-fact-sheet` | Written here: a source inventory and a fact sheet where every fact carries a source file and a verbatim quote, with scripts that save page text for Doc Hub, flag reprinted press releases and verify every quote |
+| `live-api-probe` | Written here: counted calls per request variant against a real API, a regex check plus a strict model judge, and a re-test of the exact fix wording; a stdlib runner that never prints header values |
+| `video-editing` | Written here: ffmpeg, yt-dlp and Whisper recipes, scene-change contact sheets for judging what is on screen, transcripts saved as Markdown for Doc Hub, and output checks |
+| `tutor` | Anthropic's `learn` skill (Apache-2.0): diagnose, one step per turn, quizzes, flashcards and learning paths, with learner notes saved for Doc Hub |
 
 Claude Code has never heard of them, so the bridge serves them itself
 (always on). It adds them to the listing, after the project's
