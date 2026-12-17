@@ -66,7 +66,7 @@ class DifferentQuestionsStayDifferent(unittest.TestCase):
     def test_a_different_tool_is_a_different_request(self):
         self.assertNotEqual(
             _call_signature({"name": "agentaus_search", "arguments": {"query": "x"}}),
-            _call_signature({"name": "agentaus_investigate", "arguments": {"query": "x"}}))
+            _call_signature({"name": "agentaus_web_search", "arguments": {"query": "x"}}))
 
 
 class Stemming(unittest.TestCase):

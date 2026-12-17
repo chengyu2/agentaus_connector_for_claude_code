@@ -279,8 +279,8 @@ would change them). `TOOL_GUIDANCE`, `ANALYSIS_GUIDANCE` (the reporting contract
 `AGENTAUS_GUIDANCE = CORE + TOOL` for callers wanting everything.
 
 **Tool selection advice:** `_WHEN_TO_USE` gives one-line advice keyed by tool name for
-`agentaus_search`, `agentaus_zoom`, `agentaus_investigate`, `agentaus_web_search`, `Grep`,
-`Bash`, `Skill`, `Agent`, `TodoWrite`, `Glob` — keyed by name so the advice can only describe
+`agentaus_search`, `agentaus_zoom`, `agentaus_web_search`, `Grep`, `Bash`, `Skill`, `Agent`,
+`TodoWrite`, `Glob` — keyed by name so the advice can only describe
 a tool that is actually on the wire. `tool_selection(body)` builds a block describing only
 the tools offered, sorted to put `Skill`/`Agent`/`TodoWrite` first.
 
@@ -539,8 +539,8 @@ part of an answer must not replace all of it (`_REWRITE_CHARS = 12000`, `_too_lo
 
 Claude Code owns every other tool. The bridge **appends its own** tools to the list Agentaus
 sees, and when Agentaus calls one the bridge runs it and feeds the result straight back —
-the `tool_use` **never reaches Claude Code**. The five are `agentaus_search`,
-`agentaus_web_search`, `agentaus_investigate`, `agentaus_zoom`, `agentaus_inventory`. Why,
+the `tool_use` **never reaches Claude Code**. The four are `agentaus_search`,
+`agentaus_web_search`, `agentaus_zoom`, `agentaus_inventory`. Why,
 when Claude Code offers `Grep` already: Grep is a regex, and a smaller model writes a regex
 against a *guess* about the code, gets a plausible match, and answers from it. `agentaus_search` reads by meaning instead.
 
@@ -587,15 +587,6 @@ are wrong when line lengths vary 10×; cited lines are never trimmed), and retur
 `passage`-framed text with **line numbers intact**, a completion flag, and a pointer to call
 `agentaus_zoom` with the next line for the rest. A search result is a citation, not the
 whole passage.
-
-### `agentaus_investigate`
-
-Asks three **deliberately different angles** (definition / usage / consequence — "Where is
-this implemented? Where is this called from elsewhere? What behaviour depends on this and
-would break if it changed?") because redundancy catches a flaky answer, but only diversity
-catches a failure mode a single framing cannot see. It then runs a `corroborate` pass that
-separates facts into "Established" (in ≥2 reports, with file/line) and "Single-source"
-(may still be true but not corroborated). Three searches share the one global cap, not six.
 
 ### `agentaus_inventory`
 

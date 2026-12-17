@@ -210,10 +210,6 @@ _WHEN_TO_USE = {
         "writing from evidence: a search hit proves a fact exists, it does not give you "
         "enough to paraphrase it or to see what it depends on."
     ),
-    "agentaus_investigate": (
-        "The same as agentaus_search, but from three independent angles, reporting only "
-        "what two of them agreed on. Slower. Use it when being wrong would be expensive."
-    ),
     "agentaus_web_search": "Anything outside this repository.",
     "Grep": "ONLY an exact literal string you can already spell.",
     "Bash": (

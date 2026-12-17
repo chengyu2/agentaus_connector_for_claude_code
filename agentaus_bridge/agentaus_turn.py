@@ -397,8 +397,6 @@ async def _handle_agentaus(
             offered.append(bridge_tools.SEARCH_SCHEMA)
         if settings.agentaus_web_search:
             offered.append(bridge_tools.WEB_SEARCH_SCHEMA)
-        if settings.agentaus_investigate:
-            offered.append(bridge_tools.INVESTIGATE_SCHEMA)
         if settings.agentaus_zoom:
             offered.append(bridge_tools.ZOOM_SCHEMA)
         # Not for a graph subagent: the graph already chose its context, and one
