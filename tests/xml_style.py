@@ -20,8 +20,6 @@ from agentaus_bridge.config import settings
 FULL_PROMPT = {
     "agentaus_prompt_diet": False,
     "agentaus_zoom": True,
-    "agentaus_skill_routing": True,
-    "agentaus_skill_library": True,
 }
 
 _saved = []

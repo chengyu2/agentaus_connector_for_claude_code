@@ -477,8 +477,7 @@ async def _plan_turn(client: httpx.AsyncClient, body: dict, on_piece=None,
             # Streamed when someone is watching it form, so the plan appears as it is
             # written rather than all at once after five to fifteen silent seconds.
             plan = await _agentaus_summarise(
-                client, plan_prompt(_last_user_text(body), body,
-                                    routing=settings.agentaus_skill_routing),
+                client, plan_prompt(_last_user_text(body), body),
                 on_piece=on_piece, stream=True if on_piece is not None else None,
             )
     except Exception as exc:

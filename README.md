@@ -1062,10 +1062,10 @@ answers this bridge produced were not capability gaps. They were a competent mod
 the wrong approach, and an approach is exactly what a skill supplies.
 
 Agentaus does not call `Skill` on its own, so on Agentaus turns the bridge does it: a
-skill whose description matches the request is injected into the prompt
-(`AGENTAUS_SKILL_ROUTING`). The bridge also ships its own skill library in
+skill whose description matches the request is injected into the prompt.
+The bridge also ships its own skill library in
 `agentaus_bridge/skill_library/` (code review, commits and PRs, feature development and
-more), offered in every project (`AGENTAUS_SKILL_LIBRARY`). A project skill with the same
+more), offered in every project. Both are always on. A project skill with the same
 name wins. How the gate and routing work: [docs/design/skills.md](docs/design/skills.md).
 
 | Skill | The pain point it encodes |
@@ -1125,7 +1125,7 @@ below are what cut that:
 | Change | Setting | What it saves |
 | --- | --- | --- |
 | Several tool calls in one reply | `AGENTAUS_BATCH_TOOLS` | Agentaus writes parallel tool calls, but its API returns only one and drops the rest. The bridge offers a `run_tools` tool whose argument is a list of calls and hands Claude Code the whole list at once. Reading seven files is one round trip instead of seven: 32% fewer Agentaus calls on the benchmark |
-| A shorter prompt | `AGENTAUS_PROMPT_DIET` | The first request drops from about 13,500 tokens to 8,700: a short operating block replaces the long notes, long descriptions of non-core tools are capped (Bash, Edit, Write, Read, Agent, Skill and the like keep their full manuals, safety rules included), and the skill library listing and skill routing are left out. Turn any of them back on by name (`AGENTAUS_SKILL_LIBRARY=true` and so on) |
+| A shorter prompt | `AGENTAUS_PROMPT_DIET` | The first request drops from about 13,500 tokens to 8,700: a short operating block replaces the long notes, long descriptions of non-core tools are capped (Bash, Edit, Write, Read, Agent, Skill and the like keep their full manuals, safety rules included). Skills and skill routing are always on |
 | A lower temperature | `AGENTAUS_TEMPERATURE` | `0.2`: fewer calls per task, each a little faster. Empty sends none |
 | The planner beside the first call | `AGENTAUS_PLAN_ASYNC` | 23 s per turn that used to come first |
 | One-call grounding check, started beside the stall check | `AGENTAUS_OVERLAP_CHECKS` | The check and its rewrite were two calls; the syntax fix no longer runs on printed command output, where it cost 11-38 s and could never succeed |
@@ -1205,8 +1205,6 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_TEMPERATURE` | `0.2` | Sampling temperature for main-loop calls. Empty sends none; `client` forwards Claude Code's |
 | `AGENTAUS_FINISH_GATE` | `true` | Re-ask a turn that ends with a requested file missing, an edit never run, or tests still failing |
 | `BRIDGE_RATE_LIMIT_MAX_DELAY` | `20` | Ceiling on the wait after an HTTP 429, which is a rate window rather than an outage. Each wait falls between half the ceiling and the ceiling; values under 1 count as 1 |
-| `AGENTAUS_SKILL_ROUTING` | `true` | Restore project skill descriptions and route skills/subagents by "if this, use that" |
-| `AGENTAUS_SKILL_LIBRARY` | `true` | Offer the bridge's own skill library to Agentaus in every project |
 | `AGENTAUS_SUBAGENTS_FOLLOW_SESSION` | `true` | A subagent runs on the model its session's main loop is on |
 | `AGENTAUS_COAUTHOR` | `Agentaus <theteam@trellisdata.com>` | The `Co-Authored-By:` line commits on Agentaus turns end with. See [Commit credit](#commit-credit) |
 | `BRIDGE_HOST` / `BRIDGE_PORT` | `127.0.0.1` / `8787` | Listen address |

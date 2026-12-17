@@ -89,8 +89,7 @@ MODES = ((True, False), (True, True), (False, False))
 class _Loop(_WithStub):
     def setUp(self):
         super().setUp()
-        for k in ("agentaus_search", "agentaus_tool_rounds", "agentaus_correction_rounds",
-                  "agentaus_skill_library"):
+        for k in ("agentaus_search", "agentaus_tool_rounds", "agentaus_correction_rounds"):
             self.saved[k] = getattr(settings, k)
         settings.agentaus_search = True
         settings.agentaus_tool_rounds = 1
@@ -194,7 +193,6 @@ class RoundLimit(_Loop):
                          ("Read", {"file_path": "/tmp/cache.py"})]
             return {"tool_calls": calls}
 
-        settings.agentaus_skill_library = True
         served = mock.patch.object(agentaus_turn, "with_library_skills",
                                    lambda body: (body, frozenset({"cache-notes"})))
         served.start()
@@ -235,7 +233,6 @@ class RoundLimit(_Loop):
                 return {"tool_calls": [("Skill", {"skill": "cache-notes"})]}
             return {"tool_calls": [(bridge_tools.SEARCH_TOOL, {"query": "cache reload", "path": "/tmp"})]}
 
-        settings.agentaus_skill_library = True
         served = mock.patch.object(agentaus_turn, "with_library_skills",
                                    lambda body: (body, frozenset({"cache-notes"})))
         served.start()

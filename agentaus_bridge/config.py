@@ -816,23 +816,6 @@ class Settings:
     agentaus_guidance: bool = field(
         default_factory=lambda: _bool("AGENTAUS_GUIDANCE", True)
     )
-    # Skill and subagent routing: put each project skill's description back into the
-    # listing (Claude Code 2.1.281 sends project skills by bare name), add a Markdown
-    # "if this -> use that" section for every skill and agent type offered, and have the
-    # planner name the skill it will load. Opus picks skills from bare names; Agentaus
-    # did not load one in any baseline run.
-    # On by default, prompt diet or not (17 Dec 2026). The diet turned both off on 24 Nov
-    # (51c0fbf) to shorten the first prompt; that benchmark measured the whole speed bundle,
-    # never skills alone, and Agentaus usage is not limited, so the tokens are not a cost.
-    agentaus_skill_routing: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_SKILL_ROUTING", True)
-    )
-    # Offer the bridge's own skill library (agentaus_bridge/skill_library, adapted from
-    # Anthropic's Apache-2.0 plugins) to Agentaus in every project, and answer `Skill`
-    # calls for it in the bridge. Claude sessions never see these.
-    agentaus_skill_library: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_SKILL_LIBRARY", True)
-    )
     # A subagent follows its session: started from an Agentaus session it runs on Agentaus,
     # from a Claude session on Claude. Off, a subagent goes by the model id Claude Code
     # gives it - which, for a session on `agentaus`, is a Claude model.

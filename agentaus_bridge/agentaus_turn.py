@@ -306,15 +306,14 @@ async def _handle_agentaus(
         # Claude Code lists project skills by bare name; put back what each is for, so
         # the model - and the planner, which reads the same listing - can choose one.
         # Before fitting, so the window estimate counts the descriptions.
-        if settings.agentaus_skill_routing:
-            current, described = with_skill_descriptions(current)
-            if described:
-                rlog(logging.INFO, "skill listing: described %d project skill(s)", described)
-        if settings.agentaus_skill_library:
-            current, served = with_library_skills(current)
-            library_holder["names"] = served
-            if served:
-                rlog(logging.INFO, "skill listing: offered %d library skill(s)", len(served))
+        # Always on: skills are never switched off for Agentaus (17 Dec 2026).
+        current, described = with_skill_descriptions(current)
+        if described:
+            rlog(logging.INFO, "skill listing: described %d project skill(s)", described)
+        current, served = with_library_skills(current)
+        library_holder["names"] = served
+        if served:
+            rlog(logging.INFO, "skill listing: offered %d library skill(s)", len(served))
 
         # Condense oversized tool results BEFORE fitting. Order matters: this is what
         # decides whether compaction is needed at all, and compacting first would
@@ -453,7 +452,7 @@ async def _handle_agentaus(
         # here - they are forwarded untouched by _passthrough.
         if settings.agentaus_guidance:
             fitted = {**fitted, "system": with_guidance(
-                fitted.get("system"), fitted, routing=settings.agentaus_skill_routing,
+                fitted.get("system"), fitted,
                 workflow_opt_in=opted_in, write_now=tail is None)}
             if tail is not None and fitted.get("tools") and not is_subagent_turn(fitted):
                 tail.append(write_now_note(fitted, working_directory_of(fitted)))
