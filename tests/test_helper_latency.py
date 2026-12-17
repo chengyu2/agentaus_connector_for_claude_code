@@ -107,7 +107,7 @@ class TheFirstCallDoesNotWaitForThePlan(unittest.TestCase):
              "agentaus_thinking", "agentaus_thinking_visible", "agentaus_live_draft",
              "agentaus_grounding_check", "agentaus_syntax_check", "agentaus_search",
              "agentaus_web_search", "agentaus_inventory", "agentaus_zoom",
-             "agentaus_investigate", "agentaus_plan_async", "agentaus_correction_rounds",
+             "agentaus_plan_async", "agentaus_correction_rounds",
              "agentaus_overlap_checks", "agentaus_grounding_one_pass",
              "agentaus_plan_wait_seconds", "agentaus_finish_gate")
 
@@ -127,7 +127,7 @@ class TheFirstCallDoesNotWaitForThePlan(unittest.TestCase):
         settings.agentaus_plan_async = True
         for n in ("agentaus_self_review", "agentaus_grounding_check", "agentaus_syntax_check",
                   "agentaus_search", "agentaus_web_search", "agentaus_inventory",
-                  "agentaus_zoom", "agentaus_investigate"):
+                  "agentaus_zoom"):
             setattr(settings, n, False)
         settings.agentaus_correction_rounds = 0
         CALLS.clear()

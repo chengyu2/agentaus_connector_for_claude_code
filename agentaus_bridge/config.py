@@ -482,12 +482,6 @@ class Settings:
     agentaus_web_search: bool = field(
         default_factory=lambda: _bool("AGENTAUS_WEB_SEARCH", True)
     )
-    # Multi-angle investigation: three independent searches, and only what two of them
-    # agreed on is reported as established. Slower than one search, so it is offered as
-    # a separate tool rather than made the default.
-    agentaus_investigate: bool = field(
-        default_factory=lambda: _bool("AGENTAUS_INVESTIGATE", not _DIET)
-    )
     # Zoom: read a cited passage in context. A search quotes enough to prove a fact is
     # there, not enough to paraphrase it accurately - so a model working from search
     # output alone writes "(evidence: lines 3585-3586)" where a substantive clause was
@@ -723,7 +717,7 @@ class Settings:
         default_factory=lambda: _int("AGENTAUS_SEARCH_MAX_FILES", 5000)
     )
     # Wall-clock ceiling on ONE bridge-executed tool call (search, inventory, zoom,
-    # investigate, web search). Measured tools run 8s median and 256s at worst; this is
+    # web search). Measured tools run 8s median and 256s at worst; this is
     # set well above that so it only fires on a runaway. When it fires the model gets a
     # tool result saying so, and the turn carries on. 0 disables.
     agentaus_tool_timeout_seconds: float = field(

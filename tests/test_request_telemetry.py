@@ -123,7 +123,7 @@ class TestStreamedUsage(_TempLog):
         names = ("agentaus_base_url", "agentaus_api_key", "agentaus_self_review",
                  "agentaus_grounding_check", "agentaus_syntax_check", "agentaus_search",
                  "agentaus_web_search", "agentaus_inventory", "agentaus_zoom",
-                 "agentaus_investigate", "agentaus_live_draft", "agentaus_batch_tools")
+                 "agentaus_live_draft", "agentaus_batch_tools")
         self._settings_saved = {n: getattr(settings, n) for n in names}
         settings.agentaus_base_url = stub_server.url(self.stub)
         settings.agentaus_api_key = "test-key"
@@ -134,7 +134,6 @@ class TestStreamedUsage(_TempLog):
         settings.agentaus_web_search = False
         settings.agentaus_inventory = False
         settings.agentaus_zoom = False
-        settings.agentaus_investigate = False
         settings.agentaus_live_draft = False
         settings.agentaus_batch_tools = False
 

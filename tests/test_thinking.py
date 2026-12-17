@@ -614,7 +614,7 @@ class TestGuidanceNeverDriftsFromTheWire(unittest.TestCase):
 
     def test_a_disabled_bridge_tool_is_not_mentioned(self):
         from agentaus_bridge.augment import tool_selection
-        # What injection produces with AGENTAUS_ZOOM / AGENTAUS_INVESTIGATE off.
+        # What injection produces with AGENTAUS_ZOOM off.
         body = inject_bridge_tools(
             {"tools": [{"name": "Read", "input_schema": {"type": "object"}}]},
             [tools.SEARCH_SCHEMA, tools.WEB_SEARCH_SCHEMA],
@@ -622,21 +622,18 @@ class TestGuidanceNeverDriftsFromTheWire(unittest.TestCase):
         named = self.named_in(tool_selection(body))
         self.assertIn(tools.SEARCH_TOOL, named)
         self.assertNotIn(tools.ZOOM_TOOL, named)
-        self.assertNotIn(tools.INVESTIGATE_TOOL, named)
 
     def test_an_all_bridge_tool_request_names_them_all(self):
         from agentaus_bridge.augment import tool_selection
         body = inject_bridge_tools(
             {"tools": [{"name": "Grep", "description": "regex",
                         "input_schema": {"type": "object"}}]},
-            [tools.SEARCH_SCHEMA, tools.WEB_SEARCH_SCHEMA,
-             tools.INVESTIGATE_SCHEMA, tools.ZOOM_SCHEMA],
+            [tools.SEARCH_SCHEMA, tools.WEB_SEARCH_SCHEMA, tools.ZOOM_SCHEMA],
         )
         named = self.named_in(tool_selection(body))
         self.assertEqual(
             named,
-            {"Grep", tools.SEARCH_TOOL, tools.WEB_SEARCH_TOOL,
-             tools.INVESTIGATE_TOOL, tools.ZOOM_TOOL},
+            {"Grep", tools.SEARCH_TOOL, tools.WEB_SEARCH_TOOL, tools.ZOOM_TOOL},
         )
 
     def test_a_turn_with_no_recognised_tools_gets_no_block(self):

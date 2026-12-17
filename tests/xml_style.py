@@ -10,7 +10,7 @@ same behaviour in the default layout.
     from xml_style import setUpModule, tearDownModule  # noqa: F401
 
 The prompt diet (on by default, see agentaus_bridge/diet.py) is pinned off here too: these
-modules assert on the full guidance, the zoom and investigate tools and the skill library,
+modules assert on the full guidance, the zoom tool and the skill library,
 which the diet leaves out. test_diet.py covers the diet.
 """
 
@@ -20,7 +20,6 @@ from agentaus_bridge.config import settings
 FULL_PROMPT = {
     "agentaus_prompt_diet": False,
     "agentaus_zoom": True,
-    "agentaus_investigate": True,
     "agentaus_skill_routing": True,
     "agentaus_skill_library": True,
 }

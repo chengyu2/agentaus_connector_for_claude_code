@@ -131,7 +131,7 @@ class ConsecutiveCallsShareTheirPrefix(unittest.TestCase):
     NAMES = ("agentaus_base_url", "agentaus_api_key", "agentaus_self_review",
              "agentaus_thinking", "agentaus_grounding_check", "agentaus_syntax_check",
              "agentaus_search", "agentaus_web_search", "agentaus_inventory", "agentaus_zoom",
-             "agentaus_investigate", "agentaus_correction_rounds", "agentaus_finish_gate",
+             "agentaus_correction_rounds", "agentaus_finish_gate",
              "agentaus_stable_prefix", "agentaus_tool_ledger")
 
     @classmethod
@@ -148,7 +148,7 @@ class ConsecutiveCallsShareTheirPrefix(unittest.TestCase):
         settings.agentaus_api_key = "test-key"
         for n in ("agentaus_self_review", "agentaus_grounding_check", "agentaus_syntax_check",
                   "agentaus_search", "agentaus_web_search", "agentaus_inventory",
-                  "agentaus_zoom", "agentaus_investigate", "agentaus_thinking",
+                  "agentaus_zoom", "agentaus_thinking",
                   "agentaus_finish_gate"):
             setattr(settings, n, False)
         settings.agentaus_correction_rounds = 0

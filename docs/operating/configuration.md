@@ -52,7 +52,6 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_SEARCH_OUTLINE_FIRST` | `true` | Build a free structural outline and spend one call choosing sections, instead of a call per chunk |
 | `AGENTAUS_SEARCH_MAX_SECTIONS` | `8` | Sections one aimed search reads before it is cheaper to read everything |
 | `AGENTAUS_SEARCH_MAX_CANDIDATES` | `12` | Ceiling on files one search reads. The shortlist is ranked, so this keeps the best matches |
-| `AGENTAUS_INVESTIGATE` | `true` (`false` under `AGENTAUS_PROMPT_DIET`) | Offer `agentaus_investigate`: three independent searches, and a fact must appear in two before it is reported as established |
 | `AGENTAUS_ZOOM` | `true` | Offer `agentaus_zoom`: open a citation from a search result and read it in its section. Without it the model cites evidence it cannot quote from |
 | `AGENTAUS_ZOOM_RADIUS_LINES` | `120` | How far either side of the cited lines to look for a section boundary |
 | `AGENTAUS_ZOOM_MAX_LINES` | `400` | Hard stop, so a heading-less file cannot return itself whole |
@@ -75,7 +74,7 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_GROUNDING_ONE_PASS` | `true` | The grounding check returns `GROUNDED` or the corrected answer in one call, instead of a verdict call and a rewrite call |
 | `AGENTAUS_OVERLAP_CHECKS` | `true` | Start the grounding check beside the stall check; it is cancelled if the turn is re-asked |
 | `AGENTAUS_BATCH_TOOLS` | `true` | Offer `run_tools`, whose argument is a list of tool calls, beside the real tools. Agentaus' API returns one tool call per reply and drops the rest; this lets one reply carry several. See `agentaus_bridge/batching.py` |
-| `AGENTAUS_PROMPT_DIET` | `true` | A shorter, sharper prompt: a short operating block in place of the long notes, capped descriptions for non-core tools (core tools such as Bash, Edit and Read keep their full manuals), and no tool-selection or routing sections. Sets the defaults of `AGENTAUS_SKILL_LIBRARY`, `AGENTAUS_SKILL_ROUTING` and `AGENTAUS_INVESTIGATE` to `false`; each still wins when set. See `agentaus_bridge/diet.py` |
+| `AGENTAUS_PROMPT_DIET` | `true` | A shorter, sharper prompt: a short operating block in place of the long notes, capped descriptions for non-core tools (core tools such as Bash, Edit and Read keep their full manuals), and no tool-selection or routing sections. Sets the defaults of `AGENTAUS_SKILL_LIBRARY` and `AGENTAUS_SKILL_ROUTING` to `false`; each still wins when set. See `agentaus_bridge/diet.py` |
 | `AGENTAUS_TEMPERATURE` | `0.2` | Sampling temperature for main-loop calls (helper calls are not affected). Empty sends none, so Agentaus uses its default; `client` forwards Claude Code's value, which it omits while adaptive thinking is on. Must be a finite number from 0 to 2; anything else sends none and logs a warning |
 | `AGENTAUS_TOP_P` | *(empty)* | Nucleus sampling for main-loop calls. Empty sends none; a value outside above 0 up to 1 (or not a finite number) sends none and logs a warning |
 | `AGENTAUS_FINISH_GATE` | `true` | Before a turn ends on prose, re-ask once when a file the request named does not exist, code was edited and nothing ran since, or the last test run still failed |

@@ -1,8 +1,8 @@
-"""The three compensations that are about context rather than capability.
+"""The two compensations that are about context rather than capability.
 
 The ledger stops the model re-running what it already ran. Distillation stops one large
-tool result eating the window. Investigation trades latency for corroboration. Each has
-one property that matters more than the rest, and each is tested for it first.
+tool result eating the window. Each has one property that matters more than the rest,
+and each is tested for it first.
 """
 
 from __future__ import annotations
@@ -517,68 +517,6 @@ class TestDistillationNeverLivelocks(unittest.TestCase):
         run(d.distill(body))
         # Only the failed chunk and the merge are called again.
         self.assertLessEqual(attempts["n"] - 100, 2)
-
-
-class TestInvestigate(unittest.TestCase):
-    def test_it_runs_every_lens_and_corroborates(self):
-        seen = []
-
-        async def call_(prompt: str) -> str:
-            seen.append(prompt)
-            if "list the literal strings" in prompt.lower():
-                return "Semaphore"
-            if "<excerpt file=" in prompt:
-                return "12: _gate = asyncio.Semaphore(6)"
-            if "Three independent searches" in prompt:
-                return "## Established\n- `gate.py:12`\n\n## Single-source\nnone"
-            return "NONE"
-
-        import tempfile
-        with tempfile.TemporaryDirectory() as tree:
-            with open(os.path.join(tree, "gate.py"), "w") as fh:
-                fh.write("import asyncio\n_gate = asyncio.Semaphore(6)\n")
-            out = run(tools.run_investigate("where is the cap", tree, call_, default_path=tree))
-
-        angles = [p for p in seen if p.startswith("A developer is searching")]
-        self.assertEqual(len(angles), 3, "not every lens ran")
-        self.assertIn("Established", out)
-
-    def test_a_single_surviving_lens_is_not_presented_as_agreement(self):
-        """One source is not corroboration, and must not be dressed up as it."""
-        import tempfile
-
-        async def call_(prompt: str) -> str:
-            if "list the literal strings" in prompt.lower():
-                return "alpha"
-            if "<excerpt file=" in prompt:
-                # Only the "definition" lens finds anything.
-                return "1: alpha = 1" if "Specifically: Where is this implemented" in prompt else "NONE"
-            return "merged"
-
-        with tempfile.TemporaryDirectory() as tree:
-            with open(os.path.join(tree, "a.py"), "w") as fh:
-                fh.write("alpha = 1\n")
-            out = run(tools.run_investigate("where is alpha", tree, call_, default_path=tree))
-
-        self.assertIn("nothing here is corroborated", out)
-        self.assertNotIn("## Established", out)
-
-    def test_nothing_found_says_so(self):
-        import tempfile
-
-        async def call_(prompt: str) -> str:
-            return "alpha" if "list the literal strings" in prompt.lower() else "NONE"
-
-        with tempfile.TemporaryDirectory() as tree:
-            with open(os.path.join(tree, "a.py"), "w") as fh:
-                fh.write("alpha = 1\n")
-            out = run(tools.run_investigate("where is the parser", tree, call_, default_path=tree))
-        self.assertIn("None of the", out)
-
-    def test_a_relative_path_is_refused(self):
-        async def call_(_: str) -> str:
-            raise AssertionError("should not be called")
-        self.assertIn("absolute path", run(tools.run_investigate("q", "rel/path", call_)))
 
 
 if __name__ == "__main__":
