@@ -119,6 +119,10 @@ plugins (attribution in its `NOTICE`), rewritten for this model in annotated Mar
 | `skill-authoring` | `skill-creator` and `plugin-dev`, with a spec validator script |
 | `browser-download` | Written here (macOS): fetch a file behind the user's browser login, such as a private Google Sheet, through Safari, and answer the prompts the browser or website raises |
 | `mac-mail-calendar` | Written here (macOS): find and read Apple Mail emails and their attachments, save drafts from a chosen account, and create Calendar events with `.ics` invitations - Calendar's AppleScript silently adds no attendees |
+| `team-repo-pull-requests` | Written here: open, update and land PRs on shared Bitbucket or GitHub team repos - target branch from the repo's own PRs, your own branch prefix (with a pre-push hook script that enforces it), draft PRs confirmed by a `GET`, local `git merge-tree` conflict checks because Bitbucket's API reports none, merging only after a non-self approval |
+| `address-pr-feedback` | Written here: fix every review comment on a PR - a script lists reviews and threads (flagging outdated ones, since a re-pasted old review was once fixed twice) and saves them for Doc Hub, then fix, test, prove remote head, CI and mergeability, and reply per comment with the fixing SHA |
+| `macos-app-build-install` | Written here (macOS): build a Tauri or Xcode app, sign it with one stable identity so privacy grants survive rebuilds, install, relaunch and prove the running process is the new build - scripts for install-and-verify and a self-signed identity in its own keychain |
+| `infrastructure-as-code` | Written here: Terraform/OpenTofu and similar - `init`, `fmt`, `validate`, `plan` only; never `apply`, `destroy`, `import` or state surgery; never bypass a state lock; every destroy and replace read out to the user |
 
 Claude Code has never heard of them, so the bridge serves them itself
 (always on). It adds them to the listing, after the project's

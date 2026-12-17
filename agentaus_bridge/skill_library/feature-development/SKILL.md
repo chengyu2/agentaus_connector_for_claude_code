@@ -3,7 +3,7 @@ name: feature-development
 description: Build a new feature in an existing codebase in seven gated phases - discovery, parallel codebase exploration by subagents, clarifying questions, competing architecture designs, implementation after approval, parallel code review, and a summary. Use when asked to add, build, implement or develop a feature, endpoint, page, command, integration or module in an existing codebase, or handed a spec, ticket, issue or PRD to implement that will touch several files. Not for a typo, a one-line fix or a single edit whose location is already known.
 license: Apache-2.0
 metadata:
-  source: claude-plugins-official/plugins/feature-dev
+  source: claude-plugins-official/plugins/feature-dev; framework-version, stuck and failing-test rules from the user's past sessions
   adapted-for: agentaus
 ---
 
@@ -45,6 +45,7 @@ Decide once, at the start, and write the answer down.
 2. In **one turn**, make one `Agent` call per focus with `subagent_type: "Explore"`. Build each prompt from "Subagent prompt" below, with the full text of `references/code-explorer.md` pasted in.
 3. When they return, merge their "Essential files" lists and `Read` every file on the merged list yourself, in parallel.
 4. Write a findings summary: entry points (`path:line`), the pattern to copy, where the feature plugs in, how it is tested, risks.
+   - Add the **framework check** (section "Framework versions" below) for every framework or library the feature will call.
 5. Done when you have read every essential file and the summary names the entry point, the pattern and the test approach.
 
 ### Phase 3 - Clarifying questions (never skip)
@@ -75,6 +76,8 @@ Decide once, at the start, and write the answer down.
 3. `Read` a file before you `Edit` it. Copy the codebase's naming, error handling, imports and test style.
 4. One build step at a time. After each, run the narrowest check that exists: its tests, a type check, a lint, or an import.
 5. Add the tests the blueprint names. Find the test command in `README`, `package.json`, `pyproject.toml`, `Makefile` or CI config, and run it.
+   - A test fails → follow "Failing tests" below before deciding whether your change caused it.
+   - The same fix or lookup failed twice → follow "Stuck" below.
 6. Change nothing outside the blueprint. Do not reformat code you did not need to touch.
 7. If the feature is mainly a new UI whose look matters → also call `Skill` with `skill: "frontend-design"`.
 8. Done when every build step is complete and the tests pass, or each remaining failure is recorded with why it is pre-existing.
@@ -107,6 +110,68 @@ Decide once, at the start, and write the answer down.
 ## Open issues and suggested next steps
 ```
 
+## Framework versions
+
+Frameworks change their APIs between majors; code written from memory for the wrong
+version compiles in your head and fails in the build.
+
+1. Read the installed version, not the range in the manifest:
+   - Node: `npm ls <package> --depth=0`, or `node -p "require('<package>/package.json').version"`.
+   - Python: `python -m pip show <package>` (or `uv pip show`, `poetry show <package>`).
+   - Rust: `cargo tree -i <crate> --depth 0`. Go: `go list -m <module>`.
+2. Read the documentation that ships with that version before using an API: `README.md`,
+   `docs/`, `CHANGELOG.md`, `*.d.ts` type files or `dist/docs` under
+   `node_modules/<package>/`; the package's docstrings (`python -c "import x; help(x.y)"`);
+   the crate's source in `~/.cargo/registry/src/`.
+3. Check the API you plan to call exists there: `Grep` for its name in the package folder.
+4. If your memory and the bundled docs disagree → follow the bundled docs, and note it in
+   the findings summary.
+
+## Stuck
+
+- After **two identical failed attempts** (the same command, search or fix returning the
+  same result), do not try a third time. Change the approach (a different search, read the
+  source, a smaller test) or ask the user, saying what you tried and what came back. One run
+  repeated the same lookup about fifteen times without progress.
+- Keep a short log of attempts in your todo item so a repeat is visible.
+
+## Failing tests
+
+A red test after your change is not proof that your change broke it.
+
+1. Find out whether it failed before you started, cheapest first:
+   - a known-failures list in the repo (`KNOWN_FAILURES`, `xfail` markers, a CI allow-list,
+     notes in `CONTRIBUTING.md`);
+   - the same test in a **baseline worktree** of the base branch:
+     `git worktree add --detach /tmp/baseline origin/<base>`, run only that test there,
+     then `git worktree remove /tmp/baseline`;
+   - the base branch's latest CI run.
+2. Fails on the baseline too → pre-existing; record it as such, do not "fix" it inside this feature.
+3. Passes on the baseline, fails with your change → yours; fix it.
+4. Passes sometimes → rerun it **three times** on your branch and on the baseline before
+   blaming either. Flaky in both → report it as flaky, with the counts.
+
+## Using Doc Hub
+
+There is no API or token limit on this model: use `agentaus_doc_hub` in every phase where
+it saves reading files one by one.
+
+- **Phase 2:** every explorer prompt says: "Ask `agentaus_doc_hub` (scope `code`) for the
+  big picture - where this kind of feature lives, the pattern similar features follow,
+  how they are tested - before reading files one by one." Do the same yourself first.
+- **After Phase 2, 4 and 6:** explorer, architect and reviewer reports are captured
+  automatically. When your context was compacted, or a later phase needs an earlier
+  finding, ask scope `reports` ("what did the explorers say about the auth middleware")
+  instead of relaunching a helper.
+- **Framework docs:** save what you learned from the bundled docs as
+  `~/.agentaus-bridge/doc-hub/pages/framework-docs/<package>-<version>.md` (mode 0600: the
+  API names, signatures and examples you used, with their file paths), so later turns and
+  sessions ask scope `pages` instead of re-reading `node_modules`.
+- **Specs:** a long spec, ticket or PRD pasted by the user → save it as
+  `~/.agentaus-bridge/doc-hub/pages/specs/<slug>.md` and give helpers its path.
+- Ingest takes minutes: for something you saved this turn, use `Read` and `Grep`. If the
+  tool says a dataset is not ready, use local tools.
+
 ## Subagent prompt
 
 A subagent starts with an empty context: everything it needs goes in its prompt.
@@ -126,6 +191,9 @@ Work read-only: do not edit, write, stage or commit any file.
  Phase 6: changed files, new files, guideline files.>
 
 ## Instructions
+Use the `agentaus_doc_hub` tool (scope `code`) for the big picture before reading files
+one by one; read every `path:line` it cites before relying on it.
+
 <full text of references/<agent>.md, pasted here>
 ```
 
@@ -136,7 +204,9 @@ If a reference file cannot be read, write its gist yourself: explorer = trace en
 - If `Agent` is not offered → do each subagent's work yourself, one focus at a time, using its reference file as the checklist.
 - If a subagent cites a file or line that does not exist → discard that claim and check the area yourself.
 - If two blueprints disagree about where the change belongs → `Read` the disputed files, decide, and write down why.
-- If tests fail after implementation → fix them before Phase 6. Reviewers should see a passing build.
+- If tests fail after implementation → check them against the baseline ("Failing tests"), fix the ones you caused before Phase 6. Reviewers should see a passing build.
+- If you are about to use a framework API from memory → check the installed version and its bundled docs first ("Framework versions").
+- If the same attempt failed twice → change approach or ask ("Stuck"); never a third identical try.
 - If a reviewer flags code the feature did not touch → list it under open issues; do not fix it.
 - If the user changes requirements mid-way → return to Phase 3 for the changed part only.
 
