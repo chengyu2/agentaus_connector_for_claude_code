@@ -9,11 +9,21 @@ the Apache License, Version 2.0 (see LICENSE in this directory):
     plugin-dev
     https://github.com/anthropics/claude-plugins-official
 
+  - anthropics/skills, the `learn` skill (Apache-2.0), adapted as the `tutor` skill:
+    diagnose where the learner is, one step forward per turn, quizzes, flashcards and
+    learning paths, with academic-integrity limits for graded work.
+
 Changes made: each skill was rewritten for the Agentaus model as a single Agent Skills
 SKILL.md (with optional references/ and scripts/), in annotated Markdown. Claude
 Code-specific plumbing was removed (slash-command arguments, hooks, model names,
 Anthropic-internal references), and so was any code that calls Anthropic's API. The
 source of each skill is recorded in the `metadata.source` field of its front matter.
+
+Other sources, with their own licences:
+
+  - govbot (MIT), the share-scan pattern in `git-commit-and-pr`'s share-scan reference.
+  - trellisdata/speculative-decoding (Apache-2.0), the provenance practice in
+    `long-running-jobs` (record command, versions, SHA, uncommitted diff and hashes).
 
 Not included, because they are not licensed for redistribution: the docx, pdf, pptx and
 xlsx skills, doc-coauthoring, and the claude-security plugin.
