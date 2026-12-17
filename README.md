@@ -1201,12 +1201,12 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_THINKING_VISIBLE` | `true` | Show that plan as a thinking block |
 | `AGENTAUS_PLAN_ASYNC` | `true` | Plan beside the turn's first call instead of before it |
 | `AGENTAUS_BATCH_TOOLS` | `true` | Offer `run_tools`, so one Agentaus reply can carry several tool calls |
-| `AGENTAUS_PROMPT_DIET` | `true` | A shorter prompt: see [Speed](#speed-fewer-and-cheaper-agentaus-calls). Turns `AGENTAUS_SKILL_LIBRARY` and `AGENTAUS_SKILL_ROUTING` off unless they are set |
+| `AGENTAUS_PROMPT_DIET` | `true` | A shorter prompt: see [Speed](#speed-fewer-and-cheaper-agentaus-calls). |
 | `AGENTAUS_TEMPERATURE` | `0.2` | Sampling temperature for main-loop calls. Empty sends none; `client` forwards Claude Code's |
 | `AGENTAUS_FINISH_GATE` | `true` | Re-ask a turn that ends with a requested file missing, an edit never run, or tests still failing |
 | `BRIDGE_RATE_LIMIT_MAX_DELAY` | `20` | Ceiling on the wait after an HTTP 429, which is a rate window rather than an outage. Each wait falls between half the ceiling and the ceiling; values under 1 count as 1 |
-| `AGENTAUS_SKILL_ROUTING` | `true`, `false` under the prompt diet | Restore project skill descriptions and route skills/subagents by "if this, use that" |
-| `AGENTAUS_SKILL_LIBRARY` | `true`, `false` under the prompt diet | Offer the bridge's own skill library to Agentaus in every project |
+| `AGENTAUS_SKILL_ROUTING` | `true` | Restore project skill descriptions and route skills/subagents by "if this, use that" |
+| `AGENTAUS_SKILL_LIBRARY` | `true` | Offer the bridge's own skill library to Agentaus in every project |
 | `AGENTAUS_SUBAGENTS_FOLLOW_SESSION` | `true` | A subagent runs on the model its session's main loop is on |
 | `AGENTAUS_COAUTHOR` | `Agentaus <theteam@trellisdata.com>` | The `Co-Authored-By:` line commits on Agentaus turns end with. See [Commit credit](#commit-credit) |
 | `BRIDGE_HOST` / `BRIDGE_PORT` | `127.0.0.1` / `8787` | Listen address |

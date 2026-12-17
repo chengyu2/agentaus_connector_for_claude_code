@@ -9,8 +9,8 @@ diet on:
 
 - `LEAN_GUIDANCE` replaces the long operating notes and the tool-selection section
   (see augment.guidance_for);
-- the skill library, routing section and the rarely used bridge tools default off
-  (see config._DIET);
+- the rarely used bridge tools default off (see config._DIET). The skill library and
+  routing section stay on: they were off under the diet until 17 Dec 2026;
 - `slim()` caps tool descriptions (except the core tools', see `UNCAPPED_TOOLS`) and
   parameter descriptions, and drops the Claude Code system-prompt sections that do not
   apply to this model.

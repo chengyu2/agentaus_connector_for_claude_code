@@ -79,8 +79,8 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_REWRITE_NUDGE` | `true` | Once a turn has written a large file, ask for `Edit`s to it rather than whole-file rewrites |
 | `AGENTAUS_NAME_CHECK` | `true` | After an edit to a `.py` file, say in its result which names it left undefined in the functions it touched, until they are defined |
 | `AGENTAUS_READ_FIRST` | `true` | Put a `Read` in front of an `Edit`/`Write` that Claude Code would refuse because the file was not read, or changed since |
-| `AGENTAUS_SKILL_ROUTING` | `true` (`false` under `AGENTAUS_PROMPT_DIET`) | Restore project skill descriptions, add the "if this, use that" section for skills and agent types, and have the planner name its choice. See [Routing](../design/skills.md#routing-if-this-use-that) |
-| `AGENTAUS_SKILL_LIBRARY` | `true` (`false` under `AGENTAUS_PROMPT_DIET`) | Offer the bridge's own skill library to Agentaus in every project and answer `Skill` calls for it |
+| `AGENTAUS_SKILL_ROUTING` | `true` | Restore project skill descriptions, add the "if this, use that" section for skills and agent types, and have the planner name its choice. See [Routing](../design/skills.md#routing-if-this-use-that) |
+| `AGENTAUS_SKILL_LIBRARY` | `true` | Offer the bridge's own skill library to Agentaus in every project and answer `Skill` calls for it |
 | `AGENTAUS_SUBAGENTS_FOLLOW_SESSION` | `true` | A subagent runs on the model its session's main loop is on. Off, an Agentaus session's subagents go to Claude |
 | `AGENTAUS_PARALLEL_AGENTS` | `true` | An Agentaus main loop is taught to split independent parts of a task across background `Agent` helpers started in one reply, each named by a short `description`, so they run at once and show in Claude Code's agent map |
 | `AGENTAUS_DOC_HUB` | `true` | Index the session's codebase, page captures and helpers' reports in Agentaus Doc Hub in the background, offer the `agentaus_doc_hub` search tool (main loop, helpers and graph agents), and give graph agents a cached codebase overview. `false` turns all of it off. See [Doc Hub](../design/doc-hub.md) |
