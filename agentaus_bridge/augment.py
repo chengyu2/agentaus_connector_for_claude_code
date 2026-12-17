@@ -214,6 +214,11 @@ _WHEN_TO_USE = {
         "The same as agentaus_search, but from three independent angles, reporting only "
         "what two of them agreed on. Slower. Use it when being wrong would be expensive."
     ),
+    "agentaus_doc_hub": (
+        "The big picture: how the codebase fits together, where and how something works "
+        "across it, what an earlier helper reported. One call, a short answer with "
+        "`path:line` citations. Lags recent edits - Read the cited lines before you edit."
+    ),
     "agentaus_web_search": "Anything outside this repository.",
     "Grep": "ONLY an exact literal string you can already spell.",
     "Bash": (
@@ -472,6 +477,7 @@ PARALLEL_AGENTS_GUIDANCE = """\
      - `## What exists` - the paths, names and facts you found.
      - `## Rules` - what not to touch. For a worktree helper: commit on its own branch, do not push.
      - `## Return` - what to report: files changed, branch name, test results.
+     - For the big picture - how the codebase fits together, where something lives across it, what an earlier helper found - the brief can tell the helper to ask `agentaus_doc_hub` first, instead of reading file after file.
 
 ### While they run
 
@@ -486,6 +492,9 @@ A `<task-notification>` arrives with its result.
 2. **Merge** a worktree helper's branch into the working checkout, and resolve any conflicts.
 3. **When every helper has finished,** run the project's tests or build once over the merged work, then report to the user.
 """
+_DOC_HUB_BRIEF_LINE = (
+    '     - For the big picture - how the codebase fits together, where something lives across it, what an earlier helper found - the brief can tell the helper to ask `agentaus_doc_hub` first, instead of reading file after file.\n'
+)
 _START_BATCHED = ("one `run_tools` call whose `tool_uses` holds one `Agent` use per part. "
                   "They then run at the same time.")
 _START_NATIVE = "one `Agent` call per part, all in the same reply. They then run at the same time."
@@ -499,7 +508,13 @@ def parallel_agents_guidance(body: dict) -> str:
     if not any(isinstance(t, dict) and t.get("name") == "Agent" for t in body.get("tools") or []):
         return ""
     start = _START_BATCHED if settings.agentaus_batch_tools else _START_NATIVE
-    return PARALLEL_AGENTS_GUIDANCE.replace("{start}", start)
+    guidance = PARALLEL_AGENTS_GUIDANCE
+    from . import doc_hub
+    if not doc_hub.enabled():
+        # Only a tool that is on the wire is named. Fixed either way for the process's life,
+        # so the prompt prefix stays cacheable.
+        guidance = guidance.replace(_DOC_HUB_BRIEF_LINE, "")
+    return guidance.replace("{start}", start)
 
 
 def workflow_offered(body: dict) -> bool:

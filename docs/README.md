@@ -21,6 +21,7 @@ Why the bridge works the way it does, with the measurements behind each decision
 | [Reading documents](design/documents.md) | Office documents through LibreOffice, why not strip the XML, the PDF extractor ladder |
 | [Grounding](design/grounding.md) | When a claim outruns the evidence: the tool ledger and the grounding pass |
 | [Skills](design/skills.md) | Why the bridge injects skills itself, routing, the bundled skill library |
+| [Doc Hub](design/doc-hub.md) | Indexing the codebase, page captures and helpers' reports in Agentaus Doc Hub, the `agentaus_doc_hub` tool, the graph's codebase overview |
 | [Ultracode](design/ultracode.md) | Multi-agent workflows on Agentaus: the faults found, the fixed and dynamic agent graphs, and their results |
 
 ## Benchmarks

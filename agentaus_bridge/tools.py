@@ -130,6 +130,10 @@ BRIDGE_TOOLS = {SEARCH_TOOL, WEB_SEARCH_TOOL, INVESTIGATE_TOOL, ZOOM_TOOL,
 # from the bridge's library - see `skills.serve` and `server._is_library_skill_call`.
 LIBRARY_SKILL_TOOL = "Skill"
 
+# Searches the bridge's Agentaus Doc Hub datasets (doc_hub.py). Answered by the bridge too.
+DOC_HUB_TOOL = "agentaus_doc_hub"
+BRIDGE_TOOLS.add(DOC_HUB_TOOL)
+
 
 INVENTORY_SCHEMA = {
     "name": INVENTORY_TOOL,
@@ -1892,6 +1896,13 @@ async def _execute(
             )
         if name == WEB_SEARCH_TOOL:
             return await run_web_search(str(arguments.get("query") or ""), call)
+        if name == DOC_HUB_TOOL:
+            from . import doc_hub
+            return await doc_hub.run_tool(
+                str(arguments.get("question") or ""),
+                (arguments.get("scope") or None),
+                default_path,
+            )
         if name == ZOOM_TOOL:
             return await run_zoom(
                 str(arguments.get("file_path") or ""),

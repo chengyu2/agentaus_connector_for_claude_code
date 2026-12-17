@@ -37,6 +37,8 @@ const FUNCTIONS = (args && args.functions) || []
 const QUESTIONS = (args && args.questions) || []
 const CONSTANTS = (args && args.constants) || []
 const EXAMPLES = String((args && args.examples) || '').trim()
+// The codebase overview the bridge cached from Agentaus Doc Hub, when it has one; every role sees it.
+const OVERVIEW = String((args && args.overview) || '').trim()
 
 const WIDTH = Math.max(1, Number((args && args.width) || 8))
 // An agent's deadline runs from when it gets a slot. The bridge asks an agent for its result,
@@ -174,6 +176,7 @@ function prompt(skill, title, lines, think) {
     think ? 'Everything you need is below. Reply with Markdown only.' : `**Project folder:** \`${CWD}\` - every input file is there.`,
     !think && READ_ONLY.has(skill) ? `**The project folder is read-only for you.** Never write, edit or patch anything in it - work in a copy under \`${SCRATCH}\`. Anything written there is undone before assembly.` : null,
     '', '---', `## Your skill: ${skill}`, '', (SKILLS[skill] || '').replace(/^---[\s\S]*?---\s*/, '').trim(), '---', '',
+    ...(OVERVIEW ? ['## Codebase overview (Doc Hub)', '', OVERVIEW, '', '---', ''] : []),
     ...lines.filter(l => l !== null && l !== undefined),
     '', 'Print only what you need while you work - counts, `head`, a few rows. Never a whole file or table.',
     'Your final message is your result, in the Markdown your skill describes.',

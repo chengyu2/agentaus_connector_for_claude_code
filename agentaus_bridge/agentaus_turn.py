@@ -19,6 +19,7 @@ from . import attribution
 from . import batching
 from . import context_window
 from . import diet
+from . import doc_hub
 from . import documents
 from . import finish
 from . import flight
@@ -149,6 +150,10 @@ async def _handle_agentaus(
     # When the client finished reading or writing each file, for read_first. Before anything
     # below can touch the files.
     read_first.observe(body.get("messages") or [])
+    # Agentaus Doc Hub: schedule the background sync and capture a helper's report. Returns at
+    # once and never raises - see doc_hub.observe.
+    with contextlib.suppress(Exception):
+        doc_hub.observe(client, body, sessions.session_of(request.headers))
 
     # An agent that runs one exact command is played by the bridge. See graph.exact_command.
     exact = graph.exact_command(body) if is_subagent_turn(body) else None
@@ -401,11 +406,18 @@ async def _handle_agentaus(
             offered.append(bridge_tools.INVESTIGATE_SCHEMA)
         if settings.agentaus_zoom:
             offered.append(bridge_tools.ZOOM_SCHEMA)
+        # Doc Hub search: the main loop and helpers get it with the other bridge tools.
+        if doc_hub.enabled():
+            offered.append(doc_hub.SCHEMA)
         # Not for a graph subagent: the graph already chose its context, and one
         # `agentaus_search` fans out into dozens of model calls - measured, hundreds of a
         # graph run's calls against an upstream that serves about thirty a minute.
         if offered and not graph.is_graph_task(fitted):
             fitted = inject_bridge_tools(fitted, offered)
+        # The one exception for a graph agent: Doc Hub search is a single model call, not a
+        # fan-out, and gives the agent the codebase's big picture without reading it.
+        elif graph.is_graph_task(fitted):
+            fitted = doc_hub.offer_to_graph(fitted)
 
         if settings.agentaus_prompt_diet:
             fitted = diet.slim(fitted)

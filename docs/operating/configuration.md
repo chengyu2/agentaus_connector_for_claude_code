@@ -88,6 +88,11 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_SKILL_LIBRARY` | `true` (`false` under `AGENTAUS_PROMPT_DIET`) | Offer the bridge's own skill library to Agentaus in every project and answer `Skill` calls for it |
 | `AGENTAUS_SUBAGENTS_FOLLOW_SESSION` | `true` | A subagent runs on the model its session's main loop is on. Off, an Agentaus session's subagents go to Claude |
 | `AGENTAUS_PARALLEL_AGENTS` | `true` | An Agentaus main loop is taught to split independent parts of a task across background `Agent` helpers started in one reply, each named by a short `description`, so they run at once and show in Claude Code's agent map |
+| `AGENTAUS_DOC_HUB` | `true` | Index the session's codebase, page captures and helpers' reports in Agentaus Doc Hub in the background, offer the `agentaus_doc_hub` search tool (main loop, helpers and graph agents), and give graph agents a cached codebase overview. `false` turns all of it off. See [Doc Hub](../design/doc-hub.md) |
+| `AGENTAUS_DOC_HUB_DIR` | `~/.agentaus-bridge/doc-hub` | Where the sync state (`state.json`) lives, and the folder (`pages/`) whose `.md` page captures are indexed as `bridge-pages` |
+| `AGENTAUS_DOC_HUB_RESYNC_MINUTES` | `30` | A codebase, or the pages folder, is checked for changed files at most this often. Only files whose SHA-256 changed are uploaded |
+| `AGENTAUS_DOC_HUB_INGEST_TIMEOUT_MINUTES` | `60` | How long an upload's ingest is polled before the bridge stops waiting and searches what is ready. Measured: uploads waited 12-14 minutes in `pending` |
+| `AGENTAUS_DOC_HUB_MAX_FILE_KB` | `256` | Files larger than this are not uploaded |
 | `AGENTAUS_WORKFLOW_GRAPH` | `true` | Run a bridge agent graph in place of the workflow scripts Agentaus writes. See [the dynamic graph](../design/ultracode.md#the-dynamic-graph-planners-decide-the-shape-in-markdown) |
 | `AGENTAUS_GRAPH_KIND` | `dynamic` | `dynamic` (planners decide the shape, in Markdown, from skill files) or `fixed` (the ten-stage graph) |
 | `AGENTAUS_GRAPH_WIDTH` | `8` | Most graph agents running at once |

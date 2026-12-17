@@ -1017,6 +1017,29 @@ class Settings:
         default_factory=lambda: _float("AGENTAUS_FIT_SHRINK", 0.6)
     )
 
+    # --- Agentaus Doc Hub (doc_hub.py) ----------------------------------------------
+    # Index the session's codebase, the page captures under <dir>/pages and helpers'
+    # reports in Agentaus Doc Hub datasets, in the background, and offer the
+    # `agentaus_doc_hub` tool that searches them. false turns all of it off: no sync, no
+    # tool, no overview for the agent graph.
+    agentaus_doc_hub: bool = field(default_factory=lambda: _bool("AGENTAUS_DOC_HUB", True))
+    # Where the sync state (state.json) and the page captures (pages/) live.
+    agentaus_doc_hub_dir: str = field(default_factory=lambda: os.path.expanduser(
+        os.environ.get("AGENTAUS_DOC_HUB_DIR", "").strip() or "~/.agentaus-bridge/doc-hub"))
+    # A codebase (or the pages folder) is checked for changes at most this often.
+    agentaus_doc_hub_resync_minutes: float = field(
+        default_factory=lambda: _float("AGENTAUS_DOC_HUB_RESYNC_MINUTES", 30.0)
+    )
+    # How long to keep polling an upload's ingest. Measured (17 Dec 2026): uploads sat in
+    # `pending` for 12-14 minutes before a batch picked them up.
+    agentaus_doc_hub_ingest_timeout_minutes: float = field(
+        default_factory=lambda: _float("AGENTAUS_DOC_HUB_INGEST_TIMEOUT_MINUTES", 60.0)
+    )
+    # Files larger than this are not uploaded: generated or vendored, as a rule.
+    agentaus_doc_hub_max_file_kb: int = field(
+        default_factory=lambda: _int("AGENTAUS_DOC_HUB_MAX_FILE_KB", 256)
+    )
+
     # --- misc ---------------------------------------------------------------------
     log_level: str = field(default_factory=lambda: os.environ.get("BRIDGE_LOG_LEVEL", "info"))
     # The service's log file (the installer's), rotated past BRIDGE_LOG_MAX_MB with

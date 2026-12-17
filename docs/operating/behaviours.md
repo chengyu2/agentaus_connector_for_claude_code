@@ -114,6 +114,29 @@ tests. The helpers run on Agentaus too (`AGENTAUS_SUBAGENTS_FOLLOW_SESSION`). Th
 instructions are `PARALLEL_AGENTS_GUIDANCE` in `agentaus_bridge/augment.py`. A session
 opted into ultracode gets the Workflow notes instead.
 
+## The codebase is indexed in Agentaus Doc Hub, in the background
+
+The first Agentaus request that names a working directory starts a background sync of that
+repository into an Agentaus Doc Hub dataset (`AGENTAUS_DOC_HUB`, on by default). Every file
+`git ls-files` names goes up as line-numbered text, so answers cite `path:line`. Secrets,
+binaries, files over `AGENTAUS_DOC_HUB_MAX_FILE_KB` and anything outside the session's read
+roots stay behind. The `.md` page captures in `~/.agentaus-bridge/doc-hub/pages/` go to
+`bridge-pages`. Each helper's report that reaches the main loop in a `<task-notification>`
+goes to the repository's reports dataset, so it survives compaction.
+
+The main loop, its `Agent` helpers and the ultracode graph agents all get one tool for it,
+`agentaus_doc_hub` (a `question`, and a `scope` of `code`, `pages`, `reports` or `all`). Graph
+agents get no other bridge tool. A search is one model call: about 10 s and 25k prompt tokens.
+Graph agents also see a codebase overview in their prompt, once one has been computed.
+
+Expect a delay before any of it answers. Uploads waited 12-14 minutes in `pending` when
+measured. Until something is indexed, the tool says so in one line and points to
+`agentaus_search` and `Read`. Re-syncs run at most every `AGENTAUS_DOC_HUB_RESYNC_MINUTES`,
+so edits from the last half hour may be missing from answers. A session inside a linked
+worktree (`.claude/worktrees/...`) searches its main checkout's dataset and does not sync it.
+A Doc Hub outage only writes a `doc hub: ...` warning to the log. Details:
+[Doc Hub](../design/doc-hub.md).
+
 ## Typing "ultracode" runs the bridge's own agent graph
 
 On an Agentaus turn, the multi-agent `Workflow` script the model writes is replaced by an

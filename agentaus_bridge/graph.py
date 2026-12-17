@@ -512,6 +512,16 @@ def prepare(cwd: str | None, task: str = "") -> dict:
             extra["functions"], extra["constants"] = got
         else:
             extra[name] = got
+    # The codebase overview Doc Hub computed in the background, from its cache only: prepare
+    # runs inside the request handler, so it never calls Doc Hub itself.
+    try:
+        from . import doc_hub
+        overview = doc_hub.cached_overview(cwd)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("graph prep: Doc Hub overview unavailable (%s)", exc)
+        overview = ""
+    if overview:
+        extra["overview"] = overview
     log.info("graph prep: %s in %.1fs - snapshot %s, %d document(s), %d question(s), "
              "%d function(s), %d file(s) of constants", scratch, time.monotonic() - started,
              "yes" if extra["pristine"] else "no", len(extra["texts"]), len(extra["questions"]),
@@ -839,6 +849,9 @@ def is_graph_task(body: dict) -> bool:
 # or workflows of its own, skills, the web, MCP connectors - is room to wander off.
 GRAPH_TOOLS = {"Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "LS",
                "StructuredOutput"}
+# Plus Doc Hub search (doc_hub.py): the one bridge tool a graph agent is offered, because it is
+# one model call rather than a fan-out, and it gives the codebase's big picture without reading it.
+GRAPH_TOOLS = GRAPH_TOOLS | {"agentaus_doc_hub"}
 
 
 THINK = "[think-only]"
