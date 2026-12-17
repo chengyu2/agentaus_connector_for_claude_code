@@ -208,8 +208,24 @@ class TestTheGateDoesNotOverReach(unittest.TestCase):
         self.assertNotIn("Reporting an analysis", out)
 
     def test_the_inline_notes_still_apply_when_no_skill_is_there(self):
+        """Neither the project nor the library has the skill. The real library now ships
+        `analyse-data`, so an empty one stands in for a bridge without it."""
         body = {"tools": [{"name": "Bash"}], "messages": [
             {"role": "user", "content": [{"type": "text", "text": "analyse /nowhere/d.csv"}]},
             {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash",
              "input": {"command": "python3 -c 'import pandas'"}}]}]}
-        self.assertIn("Reporting an analysis", with_guidance("in /nowhere", body))
+        saved = skills.LIBRARY
+        skills.LIBRARY = tempfile.mkdtemp()
+        try:
+            self.assertIn("Reporting an analysis", with_guidance("in /nowhere", body))
+        finally:
+            skills.LIBRARY = saved
+
+    def test_a_project_without_the_skill_gets_the_shipped_library_copy(self):
+        body = {"tools": [{"name": "Bash"}], "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "analyse /nowhere/d.csv"}]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "Bash",
+             "input": {"command": "python3 -c 'import pandas'"}}]}]}
+        out = with_guidance("in /nowhere", body)
+        self.assertIn('name="analyse-data"', out)
+        self.assertNotIn("Reporting an analysis", out)

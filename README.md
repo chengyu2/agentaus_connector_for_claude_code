@@ -1078,6 +1078,14 @@ name wins. How the gate and routing work: [docs/design/skills.md](docs/design/sk
 | `research` | Current facts answered from memory with no source, and web claims blended into repository claims with no way back |
 | `tender-evidence` | Four rows of 43 proposed additions asserting real certifications with no quote behind them |
 | `bridge-diagnose` | 63 timeouts and 1236 slot waits read as separate faults when they were one |
+| `analyse-data` | A p-value hand-derived from a normal approximation (0.3756) where the library, on the t-distribution, reported 0.3964; and a one-year file that carried 179 rows from the year before |
+| `multi-step-work` | Long tasks failing not on the hard step but because the plan was never written down, so by step six the objective had drifted |
+
+All of these except `bridge-diagnose` also ship, generalised for any project and with
+Doc Hub steps added, in the bridge's skill library, so Agentaus gets them in every project:
+`analyse-data`, `multi-step-work`, `find-in-code`, `investigate`, `read-documents`,
+`repo-survey`, `research`, `search-exhaustively` and `tender-evidence`. The copies in
+`.claude/skills/` stay as they are for Claude sessions in this repository.
 
 Each names the failure it prevents, with the measurement, because a rule whose reason is
 stated is followed more reliably than one asserted. They are deliberately short. Every

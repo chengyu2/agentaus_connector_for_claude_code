@@ -119,11 +119,22 @@ plugins (attribution in its `NOTICE`), rewritten for this model in annotated Mar
 | `skill-authoring` | `skill-creator` and `plugin-dev`, with a spec validator script |
 | `browser-download` | Written here (macOS): fetch a file behind the user's browser login, such as a private Google Sheet, through Safari, and answer the prompts the browser or website raises |
 | `mac-mail-calendar` | Written here (macOS): find and read Apple Mail emails and their attachments, save drafts from a chosen account, and create Calendar events with `.ics` invitations - Calendar's AppleScript silently adds no attendees |
+| `analyse-data` | Promoted from this repository's project skills: check the toolchain and the file before trusting a number, run the code rather than predict it, verify charts, report caveats with their effect. Also injected when a turn names a data file |
+| `multi-step-work` | Promoted from this repository's project skills: a `TodoWrite` list before the first action, one item at a time, a measuring check per item, helpers for independent items. Also injected on enumerated requests |
+| `find-in-code` | Promoted from this repository's project skills: pick the search tool by the question's shape, with `Grep`/`Glob`/`Read` fallbacks and `agentaus_doc_hub` for the big picture |
+| `investigate` | Promoted from this repository's project skills: two or three independent passes as parallel helpers; only what they agree on is confirmed |
+| `read-documents` | Promoted from this repository's project skills: bridge conversion on bridge turns, `soffice --headless` and `pdftotext -layout` fallbacks, extraction checks, row and page citations |
+| `repo-survey` | Promoted from this repository's project skills: count before reading (`agentaus_inventory`, or a bounded `find`/`wc`), and separate what was read from what was not |
+| `research` | Promoted from this repository's project skills: web search with a source kept on every claim, web and repository claims kept apart |
+| `search-exhaustively` | Promoted from this repository's project skills: inventory the ground, search in rounds from different angles, stop after two dry rounds |
+| `tender-evidence` | Promoted from this repository's project skills: verbatim, cited evidence from past responses for each row of a tender, RFP, REOI, grant or questionnaire draft; no evidence means nothing to add |
 
 Claude Code has never heard of them, so the bridge serves them itself
 (always on). It adds them to the listing, after the project's
 own skills and before Claude Code's bundled ones, and runs any `Skill` call that names one
-like its own tools. They reach every project, including one with no `.claude/skills`, and
+like its own tools. The promoted skills also save long sources (converted documents,
+research notes, surveys) as Markdown under Doc Hub's `pages` folder, so later turns and
+helpers search them with `agentaus_doc_hub` instead of re-reading them. They reach every project, including one with no `.claude/skills`, and
 Claude sessions never see them. A project skill with the same name stays the project's.
 
 ## Keeping them from doubling up with the tools
