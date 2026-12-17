@@ -441,6 +441,67 @@ _DELEGATE_WITH_AGENT = """\
 """
 
 
+# Opus splits a task into background `Agent` helpers on its own; Agentaus did not. Measured
+# (17 Dec 2026): 8 of 146 Agentaus sessions called `Agent` at all, while an Opus session on
+# the same machine audited first, then started four worktree helpers in one reply, each
+# shown in Claude Code's agent map under its `description`. Fixed text, so the prompt prefix
+# stays cacheable; only `{start}` varies, and only with the batching setting.
+PARALLEL_AGENTS_GUIDANCE = """\
+
+--- Parallel helpers ---
+
+`Agent` starts a **helper** that works **in the background**. The user sees each helper as a live row in Claude Code's agent map, titled with the `description` you give it. There is no API or token limit on this model: start helpers whenever they make the result better or faster.
+
+### When to start helpers
+
+- **The task splits into two or more independent parts** → one helper per part. For example: several issues to implement, several modules to change, several folders to survey, tests for one area while another is built.
+- **One lookup, one small edit, or a conversational reply** → no helper. Do it yourself.
+- **Two parts edit the same files** → do not split them. Give them to one helper, or do them yourself.
+
+### How to start them
+
+1. **Look first.** Read enough to brief each helper: the real file paths, the real names, what already exists.
+2. **Start every helper at once:** {start}
+3. Give each `Agent` call:
+   - `description` - 3 to 5 words naming its part, such as `"Tests for the parser"`. This is its row title in the agent map.
+   - `subagent_type` - the agent type that fits; `"general-purpose"` when none is more specific.
+   - `run_in_background` - `true`.
+   - `isolation` - `"worktree"` when the helper edits files, so helpers never overwrite each other. Leave it out for read-only work.
+   - `prompt` - a brief that stands alone. **The helper sees none of this conversation.** Write it in Markdown:
+     - `## Task` - what to do, and what counts as done.
+     - `## What exists` - the paths, names and facts you found.
+     - `## Rules` - what not to touch. For a worktree helper: commit on its own branch, do not push.
+     - `## Return` - what to report: files changed, branch name, test results.
+
+### While they run
+
+- Tell the user in two or three lines which helpers started and what each one does. Then **end your turn**, or go on with work no helper is doing.
+- **Do not** poll, `sleep`, read a helper's output file, or start the same helper again. Claude Code tells you when each one finishes.
+
+### When a helper finishes
+
+A `<task-notification>` arrives with its result.
+
+1. **Check it.** A helper's report is a claim, not proof: open its files, or run its tests.
+2. **Merge** a worktree helper's branch into the working checkout, and resolve any conflicts.
+3. **When every helper has finished,** run the project's tests or build once over the merged work, then report to the user.
+"""
+_START_BATCHED = ("one `run_tools` call whose `tool_uses` holds one `Agent` use per part. "
+                  "They then run at the same time.")
+_START_NATIVE = "one `Agent` call per part, all in the same reply. They then run at the same time."
+
+
+def parallel_agents_guidance(body: dict) -> str:
+    """The "Parallel helpers" section, for a main loop that is offered `Agent`; else ""."""
+    from .config import settings
+    if not settings.agentaus_parallel_agents or is_subagent_turn(body):
+        return ""
+    if not any(isinstance(t, dict) and t.get("name") == "Agent" for t in body.get("tools") or []):
+        return ""
+    start = _START_BATCHED if settings.agentaus_batch_tools else _START_NATIVE
+    return PARALLEL_AGENTS_GUIDANCE.replace("{start}", start)
+
+
 def workflow_offered(body: dict) -> bool:
     """Whether `Workflow` is on the wire. Claude Code defers it until it is loaded, so an
     opted-in session can hold the opt-in without the tool."""
@@ -692,7 +753,7 @@ def notification_turn(body: dict) -> bool:
 
 
 def awaiting_background(body: dict) -> bool:
-    """Whether the newest step launched a `Workflow` that is now running.
+    """Whether the newest step launched a `Workflow`, or background `Agent` helpers, now running.
 
     After the launch, "I've started it and will report back" is the correct reply - the
     result arrives as a later message. Judged as a stall, the re-ask told the model to
@@ -707,7 +768,7 @@ def awaiting_background(body: dict) -> bool:
         if message.get("role") == "assistant":
             if isinstance(content, list):
                 launches = {b.get("id") for b in content if isinstance(b, dict)
-                            and b.get("type") == "tool_use" and b.get("name") == "Workflow"}
+                            and b.get("type") == "tool_use" and b.get("name") in ("Workflow", "Agent")}
             break
     if not launches:
         return False
@@ -720,7 +781,10 @@ def awaiting_background(body: dict) -> bool:
                 text = block.get("content")
                 if not isinstance(text, str):
                     text = json.dumps(text)
-                if re.search(r"launched in (the )?background", text, re.I):
+                # Workflow: "launched in background". Agent: "Async agent launched
+                # successfully ... The agent is working in the background". A foreground
+                # Agent's result is its answer, and does not match either.
+                if re.search(r"launched in (the )?background|async agent launched", text, re.I):
                     return True
         break
     return False
@@ -956,6 +1020,9 @@ def guidance_for(body: dict, *, covered_by_skill: tuple = (), routing: bool = Tr
         notes += SUBAGENT_GUIDANCE.format(how=how)
         return prompt_style.headings(notes) + selection
     opted = workflow_opt_in if workflow_opt_in is not None else workflow_opted_in(body)
+    # Not alongside the Workflow notes: an opted-in session is told how to orchestrate there.
+    if not opted:
+        notes += parallel_agents_guidance(body)
     if opted and workflow_deferred(body):
         agent = any(isinstance(t, dict) and t.get("name") == "Agent" for t in body.get("tools") or [])
         notes += WORKFLOW_NOT_LOADED.format(delegate=_DELEGATE_WITH_AGENT if agent else "",

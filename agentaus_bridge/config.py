@@ -870,6 +870,14 @@ class Settings:
     agentaus_subagents_only: bool = field(
         default_factory=lambda: _bool("AGENTAUS_SUBAGENTS_ONLY", False)
     )
+    # Teach an Agentaus main loop to fan independent parts of a task out to background
+    # `Agent` helpers, as Opus does: one helper per part, all started in one reply, each
+    # with a short `description` (its row in Claude Code's agent map). Measured before this
+    # (17 Dec 2026): 8 of 146 Agentaus sessions called `Agent` at all. See
+    # augment.PARALLEL_AGENTS_GUIDANCE.
+    agentaus_parallel_agents: bool = field(
+        default_factory=lambda: _bool("AGENTAUS_PARALLEL_AGENTS", True)
+    )
     # Run one of the bridge's agent graphs in place of the script Agentaus writes for a
     # `Workflow` call. See agentaus_bridge/graph.py. On by default for the dynamic graph,
     # on evidence: across five tasks it averaged 0.64 against 0.57 for Agentaus's own

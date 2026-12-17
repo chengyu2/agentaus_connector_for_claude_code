@@ -101,6 +101,19 @@ compaction cannot touch, and a long session overflowed the window (then much sma
 conversation. If a server you need is being held back, name it in your request. The code
 is `_TOOL_BUDGET_BYTES` in `agentaus_bridge/augment.py`.
 
+## Agentaus starts background helpers, shown in the agent map
+
+An Agentaus session splits a task with independent parts across background `Agent`
+helpers, the way Opus does (`AGENTAUS_PARALLEL_AGENTS`, on by default). It reads enough to
+brief them, starts one helper per part in a single reply, and gives each a short
+`description`. That description is the helper's row in Claude Code's agent map. It runs
+each helper with `run_in_background: true`, and with `isolation: "worktree"` when the
+helper edits files. Then it tells you what started and ends its turn. As each helper
+finishes, it checks the work and merges the branch. Once all have finished, it runs the
+tests. The helpers run on Agentaus too (`AGENTAUS_SUBAGENTS_FOLLOW_SESSION`). The
+instructions are `PARALLEL_AGENTS_GUIDANCE` in `agentaus_bridge/augment.py`. A session
+opted into ultracode gets the Workflow notes instead.
+
 ## Typing "ultracode" runs the bridge's own agent graph
 
 On an Agentaus turn, the multi-agent `Workflow` script the model writes is replaced by an

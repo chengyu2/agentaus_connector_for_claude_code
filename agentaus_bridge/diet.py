@@ -27,8 +27,8 @@ LEAN_GUIDANCE = """\
 
 --- Operating notes ---
 
-You are working in a real environment through tools. Each reply makes at most one tool
-call, so make it the one that moves the task forward.
+You are working in a real environment through tools. Make each reply's tool calls the
+ones that move the task forward.
 
 1. Act, do not describe. If something needs doing - reading, editing, running - call the
 tool now. Never stop at a plan, and never tell the user what you would do instead.

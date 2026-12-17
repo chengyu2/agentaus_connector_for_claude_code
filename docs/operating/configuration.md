@@ -87,6 +87,7 @@ lists only the common settings. A few internal tuning knobs are documented only 
 | `AGENTAUS_SKILL_ROUTING` | `true` (`false` under `AGENTAUS_PROMPT_DIET`) | Restore project skill descriptions, add the "if this, use that" section for skills and agent types, and have the planner name its choice. See [Routing](../design/skills.md#routing-if-this-use-that) |
 | `AGENTAUS_SKILL_LIBRARY` | `true` (`false` under `AGENTAUS_PROMPT_DIET`) | Offer the bridge's own skill library to Agentaus in every project and answer `Skill` calls for it |
 | `AGENTAUS_SUBAGENTS_FOLLOW_SESSION` | `true` | A subagent runs on the model its session's main loop is on. Off, an Agentaus session's subagents go to Claude |
+| `AGENTAUS_PARALLEL_AGENTS` | `true` | An Agentaus main loop is taught to split independent parts of a task across background `Agent` helpers started in one reply, each named by a short `description`, so they run at once and show in Claude Code's agent map |
 | `AGENTAUS_WORKFLOW_GRAPH` | `true` | Run a bridge agent graph in place of the workflow scripts Agentaus writes. See [the dynamic graph](../design/ultracode.md#the-dynamic-graph-planners-decide-the-shape-in-markdown) |
 | `AGENTAUS_GRAPH_KIND` | `dynamic` | `dynamic` (planners decide the shape, in Markdown, from skill files) or `fixed` (the ten-stage graph) |
 | `AGENTAUS_GRAPH_WIDTH` | `8` | Most graph agents running at once |
