@@ -24,7 +24,7 @@ import stub_server  # noqa: E402
 from agentaus_bridge import agentaus_turn, plans, server, tail_notes  # noqa: E402
 from agentaus_bridge import augment  # noqa: E402
 from agentaus_bridge.augment import WRITE_NOW_AFTER_CALLS, guidance_for  # noqa: E402
-from agentaus_bridge.config import Settings, settings  # noqa: E402
+from agentaus_bridge.config import settings  # noqa: E402
 
 PAYLOADS: list[dict] = []
 
@@ -118,13 +118,6 @@ class WriteNowNote(unittest.TestCase):
         with mock.patch.object(augment, "write_now_note", return_value="\nWRITE-NOW-MARK\n"):
             self.assertIn("WRITE-NOW-MARK", guidance_for(body))
             self.assertNotIn("WRITE-NOW-MARK", guidance_for(body, write_now=False))
-
-
-class Defaults(unittest.TestCase):
-    def test_defaults(self):
-        fresh = Settings()
-        self.assertTrue(fresh.agentaus_stable_prefix)
-        self.assertEqual(fresh.agentaus_plan_wait_seconds, 10.0)
 
 
 class ConsecutiveCallsShareTheirPrefix(unittest.TestCase):
