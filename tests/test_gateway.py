@@ -39,13 +39,14 @@ class Gateway(unittest.TestCase):
     def test_a_chat_call_goes_upstream_unchanged_under_the_limit(self):
         body = {"model": "agentaus.v1", "stream": True, "messages": []}
         r = self.client.post("/agentaus/api/v1/chat/completions?x=1", json=body,
-                             headers={"Authorization": "Bearer caller-key"})
+                             headers={"Authorization": "Bearer caller-key",
+                                      "Accept-Encoding": "br"})
         self.assertEqual(r.status_code, 200)
         self.assertIn(b"[DONE]", r.content)
         (sent,) = self.seen
         self.assertEqual(str(sent.url), "https://agentaus.test/api/v1/chat/completions?x=1")
         self.assertEqual(sent.headers["authorization"], "Bearer caller-key")
-        self.assertEqual(sent.headers["accept-encoding"], "identity")  # no gzip unasked
+        self.assertEqual(sent.headers["accept-encoding"], "br")   # the caller's own, not httpx's
         self.assertEqual(json.loads(sent.content), body)
         self.assertEqual(self.busy_during, [1])     # it held one of the bridge's slots
         self.assertEqual(self.limit.busy, 0)        # and gave it back when the reply ended
