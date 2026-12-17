@@ -150,6 +150,14 @@ async def healthz() -> JSONResponse:
     )
 
 
+@app.api_route("/agentaus/api/v1/{path:path}", methods=["GET", "POST", "PATCH", "PUT", "DELETE"])
+async def agentaus_gateway(path: str, request: Request) -> Response:
+    """Any Agentaus API call from another local program, under the bridge's one limit.
+    See gateway.py."""
+    from . import gateway
+    return await gateway.forward(request, path, app.state.client)
+
+
 @app.post("/doc-hub/prime")
 async def doc_hub_prime(request: Request) -> JSONResponse:
     """Front-load Doc Hub for project folders (`agentaus-bridge doc-hub prime`, the installer's

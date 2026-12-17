@@ -1205,6 +1205,7 @@ tuning, search limits, retries and timeouts, and the ultracode agent graph, is i
 | `AGENTAUS_COMPACT_AT` | `AGENTAUS_COMPACT_AT` in `config.py` | Compact the conversation once a request reaches this many tokens, below the window so a large tool result cannot tip a turn over. The older `AGENTAUS_COMPACT_THRESHOLD` (a fraction of the window) is still read when set, and then wins |
 | `AGENTAUS_AUTO_TRIM` | `true` | Compact the older conversation into a summary rather than failing the turn |
 | `AGENTAUS_MAX_CONCURRENCY` | `8` | One global cap on every Agentaus call the bridge makes on its own initiative. Your own turn is never queued behind it |
+| `AGENTAUS_UPSTREAM_CONCURRENCY` | `10` | The most Agentaus calls in flight at once from this machine: every call the bridge makes (turns, helpers, graph agents, Doc Hub search and file calls), plus every call other local programs send through the pass-through at `http://127.0.0.1:8787/agentaus/api/v1` (GovBot's direct lane and Doc Hub client, once their `base_url` points there). Adaptive: halves on a 5xx or 429, never below `AGENTAUS_UPSTREAM_FLOOR` (2), climbs back one step at a time |
 | `AGENTAUS_OFFICE_EXTRACT` | `true` | Read `.docx`, `.xlsx`, `.pptx` via LibreOffice, tables intact |
 | `AGENTAUS_SOFFICE_PATH` | *(auto)* | Path to `soffice`. Empty searches the usual locations, then `$PATH` |
 | `AGENTAUS_PDF_EXTRACT` | `true` | Read PDFs via the extractor ladder |

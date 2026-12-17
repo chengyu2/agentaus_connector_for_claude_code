@@ -585,7 +585,13 @@ def hub() -> Hub:
     global _hub, _loop
     loop = asyncio.get_running_loop()
     if _hub is None or _loop is not loop:
-        _hub = Hub(httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0)),
+        # The bridge's adaptive limit, as for every other Agentaus call (throttle.py): Doc Hub
+        # REST calls count toward AGENTAUS_UPSTREAM_CONCURRENCY too. Hub's own slots stay
+        # as the inner cap.
+        from . import throttle
+        _hub = Hub(httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=15.0),
+                                     transport=throttle.LimitedTransport(
+                                         httpx.AsyncHTTPTransport())),
                    base_url(), settings.agentaus_api_key)
         _loop = loop
     return _hub
@@ -1211,8 +1217,10 @@ async def ask(dataset_ids: list, question: str, *, priority: str, label: str,
     client = client or _client
     owned = client is None
     if owned:
+        from . import throttle
         client = httpx.AsyncClient(timeout=httpx.Timeout(settings.read_timeout,
-                                                         connect=settings.connect_timeout))
+                                                         connect=settings.connect_timeout),
+                                   transport=throttle.LimitedTransport(httpx.AsyncHTTPTransport()))
     try:
         async with gate.hold(label, priority):
             response = await upstream_http._post_with_retry(
