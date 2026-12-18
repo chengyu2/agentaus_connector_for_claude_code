@@ -158,6 +158,22 @@ async def agentaus_gateway(path: str, request: Request) -> Response:
     return await gateway.forward(request, path, app.state.client)
 
 
+@app.post("/extract")
+async def extract(request: Request) -> JSONResponse:
+    """Deterministic, schema-checked extraction or triage for local programs (extract.py):
+    temperature 0, no tools (or only image analysis), JSON checked against the caller's schema,
+    one correction round. Local, non-browser callers only."""
+    from . import extract as extraction
+    if request.headers.get("origin"):
+        return JSONResponse({"error": "local programs only"}, status_code=403)
+    try:
+        req = extraction.parse_request(await request.json())
+    except ValueError as exc:  # BadRequest, or a body that is not JSON
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    status, out = await extraction.run(app.state.client, req)
+    return JSONResponse(out, status_code=status)
+
+
 @app.post("/doc-hub/prime")
 async def doc_hub_prime(request: Request) -> JSONResponse:
     """Front-load Doc Hub for project folders (`agentaus-bridge doc-hub prime`, the installer's

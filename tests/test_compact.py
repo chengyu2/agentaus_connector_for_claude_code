@@ -191,6 +191,31 @@ class TestCompaction(unittest.TestCase):
         self.assertEqual(counter.calls, first, "the same prefix was summarised twice")
         self.assertEqual(c.hits, 1)
 
+    def test_concurrent_identical_compactions_share_one_summary(self):
+        """Race: several turns of one session (or several senders with the same history)
+        compacting at once must pay for the summary once and all get the same record."""
+        solo = _Counter()
+        body = {"messages": convo(40), "system": "sys"}
+        run(ConversationCompactor(solo).compact(body, limit=3000, reserve=100))
+
+        class Slow(_Counter):
+            async def __call__(self, text: str) -> str:
+                await asyncio.sleep(0.05)   # long enough for every racer to arrive first
+                return await super().__call__(text)
+
+        slow = Slow()
+        c = ConversationCompactor(slow)
+
+        async def race():
+            return await asyncio.gather(*[
+                c.compact(json.loads(json.dumps(body)), limit=3000, reserve=100)
+                for _ in range(5)])
+
+        plans = run(race())
+        self.assertEqual(slow.calls, solo.calls, "concurrent compactions summarised twice")
+        self.assertEqual(len({p["summary"] for p in plans}), 1)
+        self.assertTrue(all(p["method"] == "summarised" for p in plans))
+
     def test_no_work_when_it_already_fits(self):
         counter = _Counter()
         c = ConversationCompactor(counter)

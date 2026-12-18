@@ -1186,6 +1186,33 @@ accepted a request and sent nothing for fifteen minutes, twice, until the run ti
 
 ---
 
+## Structured extraction for local programs: `POST /extract`
+
+Steve by Agentaus, GovBot and one-off scripts often want the same thing from Agentaus: a JSON
+answer of a fixed shape, the same every time. Each used to build it alone - the prompt, the
+temperature, pulling JSON out of the reply, a retry when it does not fit. `POST /extract` does
+it once:
+
+```bash
+curl -s http://127.0.0.1:8787/extract -H 'Content-Type: application/json' -d '{
+  "instructions": "Classify this email: does it need a reply?",
+  "input": "Hi, can you send the Q3 figures by Friday?",
+  "schema": {"type": "object", "required": ["needs_reply"],
+             "properties": {"needs_reply": {"type": "boolean"}}}
+}'
+# {"data": {"needs_reply": true}, "attempts": 1}
+```
+
+- **Deterministic:** `temperature: 0`, and no tools unless you send `images` (at most 5 data
+  URLs or https links, read with `agentaus_image_analyse`).
+- **Checked:** the answer must parse as JSON and fit `schema`. A reply that does not fit goes
+  back to Agentaus with the problems listed, up to `attempts` (1 to 3, default 2). If none fits,
+  you get 422 with the problems; a bad request gets 400; Agentaus unreachable gets 502.
+- **Shared limit:** the call takes a slot under `AGENTAUS_UPSTREAM_CONCURRENCY`, like every other
+  Agentaus call from this machine.
+- `effort` is `none`, `low` or `high` (the default). Local callers only: a request with an
+  `Origin` header is refused.
+
 ## Configuration reference
 
 All settings are environment variables, readable from `.env`. Shell exports win over
