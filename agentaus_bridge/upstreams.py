@@ -87,8 +87,12 @@ def choose(session: str = "") -> str:
     return chosen
 
 
-def _is_primary(url: httpx.URL) -> bool:
-    return str(url).startswith(settings.agentaus_base_url)
+def _fails_over(url: httpx.URL) -> bool:
+    """Only the primary's completions endpoint has a twin on the fallback server. Anything else
+    on the primary - the Doc Hub REST API (`/api/v1/datasets/...`), whether the bridge's own
+    `doc_hub.py` or a pass-through caller's - stays there: `redirect` would otherwise turn it into
+    a completions call on the fallback, and the datasets live only on the primary."""
+    return str(url.copy_with(query=None)).rstrip("/") == settings.agentaus_url.rstrip("/")
 
 
 def redirect(request: httpx.Request) -> httpx.Request:
@@ -106,8 +110,8 @@ def redirect(request: httpx.Request) -> httpx.Request:
 
 def route(request: httpx.Request) -> tuple[str, httpx.Request]:
     """The server name for `request` and the request to send. Anything that is not a call to
-    the primary Agentaus server (or failover off) passes through on the primary's limit."""
-    if not enabled() or not _is_primary(request.url):
+    the primary's completions endpoint (or failover off) passes through on the primary's limit."""
+    if not enabled() or not _fails_over(request.url):
         return PRIMARY, request
     name = choose(SESSION.get())
     return name, (redirect(request) if name == FALLBACK else request)

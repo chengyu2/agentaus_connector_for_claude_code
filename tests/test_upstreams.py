@@ -145,6 +145,19 @@ class Failover(unittest.TestCase):
 
 
 
+    def test_doc_hub_calls_stay_on_the_primary_even_when_it_is_down(self):
+        """The datasets live only on the primary: a Doc Hub call (the bridge's own, or GovBot's
+        through the pass-through) must never become a completions call on the fallback."""
+        self.take_primary_down()
+        for method, path in (("GET", "/api/v1/datasets/abc/documents"),
+                             ("POST", "/api/v1/datasets/abc/search"),
+                             ("GET", "/api/v1/models")):
+            request = httpx.Request(method, PRIMARY_BASE + path)
+            self.assertEqual(upstreams.route(request), (PRIMARY, request), path)
+        name, sent = upstreams.route(httpx.Request("POST", PRIMARY_BASE + PATH + "?x=1"))
+        self.assertEqual((name, sent.url.host, sent.url.query), (FALLBACK, "rnd-02.example", b"x=1"))
+
+
 class OutageClockWithFailover(unittest.TestCase):
     """throttle.down_total() is what turn deadlines leave out: with a fallback answering, a
     down primary is not an outage."""
