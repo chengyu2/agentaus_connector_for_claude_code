@@ -568,9 +568,6 @@ class Hub:
             if exc.status != 404:  # gone already counts as deleted
                 raise
 
-    async def delete_dataset(self, dataset_id: str) -> None:
-        await self._send("DELETE", f"/datasets/{dataset_id}")
-
 
 _hub: Hub | None = None
 _loop = None

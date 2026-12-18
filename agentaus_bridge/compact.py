@@ -397,22 +397,6 @@ class ConversationCompactor:
             self.calls += 1
             return (await self._summarise(prompt)) or ""
 
-    @staticmethod
-    def _raw_fallback(chunk: str, limit: int = 6000) -> str:
-        """Last resort when a chunk cannot be summarised at all.
-
-        Passing the raw head through, truncated, keeps its facts in play. Returning
-        nothing would silently delete that slice of the conversation, which is the
-        failure this whole module exists to prevent.
-        """
-        if len(chunk) <= limit:
-            body = chunk
-        else:
-            # Keep both ends: openings carry decisions, closings carry outcomes.
-            half = limit // 2
-            body = chunk[:half] + "\n[...]\n" + chunk[-half:]
-        return "[Unsummarised excerpt - the summariser failed on this section]\n" + body
-
     async def _chunk_summary(self, chunk: str, index: int, total: int) -> str:
         """`_summarise_chunk`, cached by the chunk's text and shared while in flight.
 

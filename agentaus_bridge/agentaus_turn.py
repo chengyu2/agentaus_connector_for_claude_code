@@ -811,14 +811,6 @@ async def _handle_agentaus(
         return await _answer_buffered(request, flight.key_of(received, request.headers),
                                       run_buffered, display_model)
 
-    async def _refit(scale: float) -> dict:
-        """Recompact against a tighter target and rebuild the upstream payload."""
-        nonlocal body
-        body = await context_window._fit_to_window(
-            request, body, limit=_context_limit(), reserve=reserved, scale=scale
-        )
-        return on_the_wire(body)
-
     # Compaction is deliberately deferred into the generator rather than done here.
     # On a long conversation it takes a minute or more, and until this function
     # returns, Claude Code has received nothing at all - no headers, no message_start,

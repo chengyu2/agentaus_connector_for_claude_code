@@ -42,7 +42,7 @@ log = logging.getLogger("agentaus-bridge")
 # text, all things people keep requirements and evidence in.
 OFFICE_SUFFIXES = {
     ".docx", ".doc", ".dotx", ".rtf", ".odt",
-    ".xlsx", ".xls", ".xlsm", ".ods", ".csv" if False else ".xlsb",
+    ".xlsx", ".xls", ".xlsm", ".ods", ".xlsb",
     ".pptx", ".ppt", ".odp",
 }
 
