@@ -149,8 +149,6 @@ work unfinished.
   The tool says so, and asks the agent to `Read` the cited lines before relying on them.
 - **The main checkout only.** Helpers in linked worktrees search the main checkout's index, so
   they do not see their own branch's changes.
-- **Failover.** When `AGENTAUS_FALLBACK_BASE_URL` is set and a session fails over, its search
-  goes to a server that does not hold the datasets, and finds nothing.
 - **Cost.** Each search costs ~13-25k prompt tokens. The Agentaus API has no usage limit, so this
   is a latency cost, not a budget cost.
 - **Off by default in tests and scripts.** The server turns Doc Hub on at start-up
