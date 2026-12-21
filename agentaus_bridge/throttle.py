@@ -161,15 +161,17 @@ class AdaptiveLimit:
                      health(self.name).by_width_line())
 
 
-# The Agentaus server's limit, by name ("primary": the bridge talks to one Agentaus server).
-PRIMARY = "primary"
+# One limit per Agentaus server ("primary", and "fallback" when upstreams.py fails over): a
+# slow server must not narrow the other's width.
+PRIMARY, FALLBACK = "primary", "fallback"
 _limits: dict[str, AdaptiveLimit] = {}
 
 
 def limit(name: str = PRIMARY) -> AdaptiveLimit:
     gate = _limits.get(name)
     if gate is None:
-        ceiling = settings.agentaus_upstream_concurrency
+        ceiling = (settings.agentaus_fallback_concurrency if name == FALLBACK
+                   else settings.agentaus_upstream_concurrency)
         gate = _limits[name] = AdaptiveLimit(
             ceiling, settings.agentaus_upstream_ramp_seconds,
             floor=settings.agentaus_upstream_floor,
@@ -210,6 +212,9 @@ class Health:
         self.down_since: float | None = None   # monotonic
         self._down_wall: float | None = None
         self._down_total = 0.0
+        # Closed down periods (start, end), monotonic: down_total() with failover needs the
+        # time when every server was down at once, not either one's total.
+        self.periods: deque = deque(maxlen=1000)
         self.reason = ""
 
     def record(self, outcome: str, status: int | None, latency_s: float, width: int,
@@ -224,6 +229,7 @@ class Health:
             if self.down_since is not None:
                 log.warning("upstream is back after %.0fs down", now - self.down_since)
                 self._down_total += now - self.down_since
+                self.periods.append((self.down_since, now))
                 self.down_since, self._down_wall, self.reason = None, None, ""
             return
         if outcome == "quota":
@@ -253,6 +259,13 @@ class Health:
     def down_total(self) -> float:
         extra = self._clock() - self.down_since if self.down_since is not None else 0.0
         return self._down_total + extra
+
+    def down_periods(self) -> list:
+        """Every down period, oldest first; the current one ends now."""
+        out = list(self.periods)
+        if self.down_since is not None:
+            out.append((self.down_since, self._clock()))
+        return out
 
     def _counted(self) -> list:
         self._trim(self._clock())
@@ -303,8 +316,29 @@ def health(name: str = PRIMARY) -> Health:
 
 def down_total() -> float:
     """Seconds Agentaus has been down since the bridge started (see Health): the clock that
-    turn deadlines and graph agents' limits leave out."""
-    return health().down_total()
+    turn deadlines and graph agents' limits leave out.
+
+    With failover on (upstreams.py) a down primary is not an outage while the fallback
+    answers - sessions move there - so only the time both servers were down at once counts.
+    Counting the primary alone would stop every turn's clock on the fallback, and a stuck
+    turn there would never time out."""
+    if not settings.agentaus_fallback_url:
+        return health().down_total()
+    return _overlap(health(PRIMARY).down_periods(), health(FALLBACK).down_periods())
+
+
+def _overlap(a: list, b: list) -> float:
+    """Total length of the time covered by both sorted lists of (start, end) periods."""
+    total, i, j = 0.0, 0, 0
+    while i < len(a) and j < len(b):
+        start, end = max(a[i][0], b[j][0]), min(a[i][1], b[j][1])
+        if end > start:
+            total += end - start
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return total
 
 
 class StreamIdle(httpx.ReadTimeout):
@@ -363,14 +397,19 @@ class LimitedTransport(httpx.AsyncBaseTransport):
 
     def __init__(self, inner: httpx.AsyncBaseTransport, adaptive=None, idle: float | None = None) -> None:
         self._inner = inner
-        # None: the Agentaus server's own limit and health (limit(), health()).
+        # None: one limit and health per Agentaus server, with failover (upstreams.route).
         # A callable: that one limit for every request (tests).
         self._adaptive = adaptive
         self._idle = idle
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         name = PRIMARY
-        gate = limit(name) if self._adaptive is None else self._adaptive()
+        if self._adaptive is None:
+            from . import upstreams
+            name, request = upstreams.route(request)
+            gate = limit(name)
+        else:
+            gate = self._adaptive()
         record = health(name).record
         kind = REQUEST_KIND.get()
         wait_state = WAIT_STATE.get()
