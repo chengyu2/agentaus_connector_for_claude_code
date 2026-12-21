@@ -1663,7 +1663,7 @@ function testCopy(st, d, bare) {
   const c = `${SCRATCH}/c${st.n}`
   const make = f && d.change
     ? `rm -rf ${q(c)} && mkdir -p ${q(c)} && ${copyTree(BASE, c)} && ${replaceCommand(`${c}/${f.file}`, f.fn, d.change)}`
-    : d.dir ? `rm -rf ${q(c)} && mkdir -p ${q(c)} && cp -R ${q(d.dir + '/repo')}/. ${q(c)}/` : null
+    : d.dir ? `rm -rf ${q(c)} && mkdir -p ${q(c)} && ${copyTree(d.dir + '/repo', c)}` : null
   if (bare) return make
   return make ? `## Test it in a copy holding the change - never in the project\n\`\`\`bash\n${make}\n\`\`\`\nThen run everything from \`${c}\`.` : null
 }
@@ -1717,7 +1717,7 @@ async function runSubtask(st, deps, opts = {}) {
     let dir = st.kind === 'code' ? dirOf(st, result, kset, replies, snapped) : null
     if (dir) {
       const frozen = `${SCRATCH}/chosen/s${st.n}`
-      if (/frozen/.test(await runExactly(`freeze-${st.n}`, `rm -rf ${q(frozen)} && mkdir -p ${q(frozen)} && cp -R ${q(dir + '/repo')} ${q(frozen + '/repo')} && echo frozen`, 'Pick') || '')) dir = frozen
+      if (/frozen/.test(await runExactly(`freeze-${st.n}`, `rm -rf ${q(frozen)} && mkdir -p ${q(frozen)} && mkdir -p ${q(frozen + '/repo')} && ${copyTree(dir + '/repo', frozen + '/repo')} && echo frozen`, 'Pick') || '')) dir = frozen
     }
     return { result, dir, votes: 1 }
   }
