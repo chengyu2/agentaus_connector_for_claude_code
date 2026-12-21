@@ -127,7 +127,12 @@ def scratch_of(cwd: str | None) -> str:
 
 _SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", ".pytest_cache",
               ".mypy_cache"}
-_SNAPSHOT_BYTES = 200 * 1024 * 1024
+# Build output and nested checkouts, left out of the snapshot and of every solver's copy.
+# Measured (21 Dec 2026, GovBot): a 17 GB project (Rust `target` folders, a nested
+# `.claude/worktrees` checkout) found no snapshot, so every solver copied the live folder and
+# one graph run left 101 GB in /tmp.
+_BULK_DIRS = {".tox", ".next", ".gradle", ".cache", ".terraform"}
+_SNAPSHOT_BYTES = int(os.environ.get("AGENTAUS_SNAPSHOT_MB", "1024")) * 1024 * 1024
 _SNAPSHOT_FILES = 20_000
 _MAX_DOCUMENTS = 30
 _MAX_CODE_FILES = 40
@@ -135,11 +140,38 @@ _MAX_FUNCTIONS = 300
 _DOC_CHARS = 2_000
 
 
+def _git_files(cwd: str) -> list[str] | None:
+    """The files git tracks or would track (so `.gitignore` drops `target`, `dist`, ...), or None
+    when cwd is not a git work tree or git is missing."""
+    import subprocess
+    try:
+        done = subprocess.run(
+            ["git", "-C", cwd, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True, timeout=60, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = []
+    for rel in done.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        parts = rel.split("/")
+        if (not rel or rel.endswith(".pyc") or rel.startswith(".claude/worktrees/")
+                or _SKIP_DIRS.intersection(parts)
+                or _BULK_DIRS.intersection(parts[:-1]) or not os.path.lexists(os.path.join(cwd, rel))):
+            continue
+        out.append(rel)
+    return sorted(out)
+
+
 def _project_files(cwd: str) -> list[str]:
     """Every file under cwd the graph cares about, relative, in a stable order."""
+    tracked = _git_files(cwd)
+    if tracked is not None:
+        return tracked
     out = []
     for root, dirs, files in os.walk(cwd):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        # A Rust `target` folder (next to a Cargo.toml) is build output, not source.
+        skip = _SKIP_DIRS | _BULK_DIRS | ({"target"} if "Cargo.toml" in files else set())
+        dirs[:] = sorted(d for d in dirs if d not in skip
+                         and not (d == "worktrees" and os.path.basename(root) == ".claude"))
         for name in sorted(files):
             if not name.endswith(".pyc"):
                 out.append(os.path.relpath(os.path.join(root, name), cwd))
@@ -157,8 +189,22 @@ def _snapshot(cwd: str, files: list[str], dest: str) -> str:
     if len(files) > _SNAPSHOT_FILES or size > _SNAPSHOT_BYTES:
         log.info("graph prep: no pristine snapshot - %d files, %d MB", len(files), size >> 20)
         return ""
-    shutil.copytree(cwd, dest, symlinks=True, ignore_dangling_symlinks=True,
-                    ignore=shutil.ignore_patterns(*_SKIP_DIRS, "*.pyc"))
+    # Only the listed files, so build output and nested checkouts never reach the copy.
+    keep = set(files)
+    folders = {rel.rsplit("/", 1)[0] for rel in keep if "/" in rel}
+    folders |= {f.rsplit("/", 1)[0] for f in folders if "/" in f}
+    for f in list(folders):
+        while "/" in f:
+            f = f.rsplit("/", 1)[0]
+            folders.add(f)
+
+    def only_listed(folder: str, names: list) -> list:
+        base = folder[len(cwd):].replace("\\", "/").strip("/")
+        return [n for n in names
+                if (f"{base}/{n}" if base else n) not in keep
+                and (f"{base}/{n}" if base else n) not in folders]
+
+    shutil.copytree(cwd, dest, symlinks=True, ignore_dangling_symlinks=True, ignore=only_listed)
     return dest
 
 
@@ -462,6 +508,39 @@ def _set_aside(scratch: str) -> None:
         path = os.path.join(parent, name)
         _make_writable(path)
         shutil.rmtree(path, ignore_errors=True)
+    # An earlier run keeps its logs and results for diagnosis but not the project copies
+    # (`repo` folders) its solvers made: those are most of its size.
+    for name in earlier():
+        _drop_repo_copies(os.path.join(parent, name))
+    # And the whole scratch root stays under a cap, oldest runs first.
+    cap = int(float(os.environ.get("AGENTAUS_SCRATCH_MAX_GB", "20")) * 1024 ** 3)
+    for name in earlier():
+        if _tree_bytes(parent) <= cap:
+            break
+        path = os.path.join(parent, name)
+        _make_writable(path)
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _drop_repo_copies(path: str) -> None:
+    """Delete every folder named `repo` under path (a solver's copy of the project)."""
+    for root, dirs, _files in os.walk(path):
+        for d in [d for d in dirs if d == "repo"]:
+            dirs.remove(d)
+            full = os.path.join(root, d)
+            _make_writable(full)
+            shutil.rmtree(full, ignore_errors=True)
+
+
+def _tree_bytes(path: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
 
 
 def prepare(cwd: str | None, task: str = "") -> dict:

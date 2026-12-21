@@ -32,6 +32,15 @@ const SCRATCH = `${SCRATCH_ROOT}/${(CWD.replace(/^\/+/, '') || 'task').replace(/
 // else's half-finished change and the last writer won.
 const PRISTINE = String((args && args.pristine) || '').trim()
 const BASE = PRISTINE || CWD
+// Shell text that copies the folder `src` into the existing folder `dest`. The pristine snapshot
+// holds only source, so `cp -R` is right for it. A live project may hold gigabytes of build
+// output and nested checkouts: measured (21 Dec 2026, GovBot, 17 GB) every solver copied them
+// and one run left 101 GB in /tmp. So anything else goes through `tar` (on macOS, Linux and Git
+// Bash alike) with those folders left out.
+const COPY_SKIP = ['target', 'node_modules', '.git', '__pycache__', '.venv', 'venv', '.tox', '.next', '.gradle', '.terraform', './.claude/worktrees']
+const copyTree = (src, dest) => src === PRISTINE && PRISTINE
+  ? `cp -R ${q(src)}/. ${q(dest)}/`
+  : `tar -C ${q(src)} ${COPY_SKIP.map(x => `--exclude=${q(x)}`).join(' ')} -cf - . | tar -C ${q(dest)} -xf -`
 const TEXTS = (args && args.texts) || []
 const FUNCTIONS = (args && args.functions) || []
 const QUESTIONS = (args && args.questions) || []
@@ -923,14 +932,14 @@ const METHOD = [
 // subtask's copy, and ran out of time - the subtask had no candidate at all, twice.
 function seedCommand(st, dir) {
   const f = functionOf(st)
-  const made = `mkdir -p ${q(dir)} && { [ -f ${q(dir + '/.copied')} ] || { rm -rf ${q(dir + '/repo')} && mkdir -p ${q(dir + '/repo')} && cp -R ${q(BASE)}/. ${q(dir + '/repo')}/ && chmod -R u+w ${q(dir + '/repo')} && touch ${q(dir + '/.copied')}`
+  const made = `mkdir -p ${q(dir)} && { [ -f ${q(dir + '/.copied')} ] || { rm -rf ${q(dir + '/repo')} && mkdir -p ${q(dir + '/repo')} && ${copyTree(BASE, dir + '/repo')} && chmod -R u+w ${q(dir + '/repo')} && touch ${q(dir + '/.copied')}`
   return f ? `${made} && ${extractCommand(`${dir}/repo/${f.file}`, f.fn, `${dir}/${f.fn}.py`).replace("<<'PY'", ">/dev/null <<'PY'")}\n}; }\necho seeded` : `${made}; }; }\necho seeded`
 }
 
 function codeSteps(st, dir) {
   const f = functionOf(st)
   // Made once: a backup continues in the same copy rather than wiping the first attempt's work.
-  const copy = `- Copy (safe to repeat): \`mkdir -p ${q(dir)} && { [ -f ${q(dir + '/.copied')} ] || { rm -rf ${q(dir + '/repo')} && mkdir -p ${q(dir + '/repo')} && cp -R ${q(BASE)}/. ${q(dir + '/repo')}/ && chmod -R u+w ${q(dir + '/repo')} && touch ${q(dir + '/.copied')}; }; }\` - work **only** in \`${dir}/repo\`.`
+  const copy = `- Copy (safe to repeat): \`mkdir -p ${q(dir)} && { [ -f ${q(dir + '/.copied')} ] || { rm -rf ${q(dir + '/repo')} && mkdir -p ${q(dir + '/repo')} && ${copyTree(BASE, dir + '/repo')} && chmod -R u+w ${q(dir + '/repo')} && touch ${q(dir + '/.copied')}; }; }\` - work **only** in \`${dir}/repo\`.`
   const examples = f && EXAMPLES && PRISTINE
     ? `- **The docstring's examples are the spec.** Run them before and after your change:\n\`\`\`bash\npython3 ${q(EXAMPLES)} ${q(`${PRISTINE}/${f.file}`)} ${q(`${dir}/repo/${f.file}`)} ${f.fn}\n\`\`\`\n  Every line must read \`ok\`. Paste its last line under \`## Evidence\`.`
     : null
@@ -940,7 +949,7 @@ function codeSteps(st, dir) {
     // copy by command. Measured (d12 he10): ten identical stubs in one file - `Edit` found ten
     // matches, `apply_patch` does not exist here, and 21 of 25 solvers never got a change in.
     const own = `${dir}/${f.fn}.py`
-    const seed = `- Copy, and your function alone in its own file (safe to repeat):\n\`\`\`bash\nmkdir -p ${q(dir)} && { [ -f ${q(dir + '/.copied')} ] || { rm -rf ${q(dir + '/repo')} && mkdir -p ${q(dir + '/repo')} && cp -R ${q(BASE)}/. ${q(dir + '/repo')}/ && chmod -R u+w ${q(dir + '/repo')} && touch ${q(dir + '/.copied')} && ${extractCommand(`${dir}/repo/${f.file}`, f.fn, own).replace("<<'PY'", ">/dev/null <<'PY'")}\n}; }\ncat ${q(own)}\n\`\`\``
+    const seed = `- Copy, and your function alone in its own file (safe to repeat):\n\`\`\`bash\nmkdir -p ${q(dir)} && { [ -f ${q(dir + '/.copied')} ] || { rm -rf ${q(dir + '/repo')} && mkdir -p ${q(dir + '/repo')} && ${copyTree(BASE, dir + '/repo')} && chmod -R u+w ${q(dir + '/repo')} && touch ${q(dir + '/.copied')} && ${extractCommand(`${dir}/repo/${f.file}`, f.fn, own).replace("<<'PY'", ">/dev/null <<'PY'")}\n}; }\ncat ${q(own)}\n\`\`\``
     return [`\n## Your copy - this subtask is the function \`${f.fn}\` in \`${f.file}\``, seed,
       `- **Change \`${f.fn}\` in \`${own}\`, and only there** - \`Write\` that whole small file. Never edit \`repo/${f.file}\` itself.`,
       `- Change only the body - never its name, arguments, defaults or docstring. Put any \`import\` it needs inside the function.`,
@@ -1449,7 +1458,7 @@ async function specTests(st, f) {
 async function specFailures(st, f, d) {
   if (!(st.specTests && st.specTests.length && d && d.change)) return []
   const w = `${SCRATCH}/spec/s${st.n}/w`
-  const out = await runExactly(`spec-check-${st.n}`, `rm -rf ${q(w)} && mkdir -p ${q(w)} && cp -R ${q(BASE)}/. ${q(w)}/ && {\n${replaceCommand(`${w}/${f.file}`, f.fn, d.change)}\n} >/dev/null\n` +
+  const out = await runExactly(`spec-check-${st.n}`, `rm -rf ${q(w)} && mkdir -p ${q(w)} && ${copyTree(BASE, w)} && {\n${replaceCommand(`${w}/${f.file}`, f.fn, d.change)}\n} >/dev/null\n` +
     st.specTests.map(t => `(cd ${q(w)} && PYTHONPATH=${q(w)} PYTHONDONTWRITEBYTECODE=1 perl -e 'alarm 20; exec @ARGV' python3 ${q(t)} >/dev/null 2>&1) || echo "SPEC FAIL $(tail -1 ${q(t)})"`).join('\n') + '\necho checked', 'Pick') || ''
   return out.match(/^SPEC FAIL .*$/gm) || []
 }
@@ -1506,7 +1515,7 @@ async function readings(st, f, evidence, round, change) {
     '3. Find readings of the open words that give exactly those values - the main computation (how a sign, a digit, a boundary, "the word" versus "the letters", a rounding rule is meant), not only the tie order.',
     '4. For every reading, write under it, worked by hand, what it gives for each failing example. Drop a reading that does not give the expected output.',
     ANGLES[a || 0], '',
-    a && EXAMPLES && PRISTINE ? `**Run every reading before you write it down.** Save it as \`${SCRATCH}/s${st.n}/try/${f.fn}.py\` and run the examples on it:\n\`\`\`bash\nmkdir -p ${q(`${SCRATCH}/s${st.n}/try/repo`)} && cp -R ${q(BASE)}/. ${q(`${SCRATCH}/s${st.n}/try/repo`)}/ && ${replaceCommand(`${SCRATCH}/s${st.n}/try/repo/${f.file}`, f.fn, `${SCRATCH}/s${st.n}/try/${f.fn}.py`)}\npython3 ${q(EXAMPLES)} ${q(`${PRISTINE}/${f.file}`)} ${q(`${SCRATCH}/s${st.n}/try/repo/${f.file}`)} ${f.fn}\n\`\`\`\nKeep trying readings until one gives every example \`ok\`${(st.specTests || []).length ? ', and run the agreed cases too: ' + st.specTests.map(t => `\`cd ${q(`${SCRATCH}/s${st.n}/try/repo`)} && python3 ${q(t)}\``).join(', ') : ''}. Write down only readings that passed.` : null, '',
+    a && EXAMPLES && PRISTINE ? `**Run every reading before you write it down.** Save it as \`${SCRATCH}/s${st.n}/try/${f.fn}.py\` and run the examples on it:\n\`\`\`bash\nmkdir -p ${q(`${SCRATCH}/s${st.n}/try/repo`)} && ${copyTree(BASE, `${SCRATCH}/s${st.n}/try/repo`)} && ${replaceCommand(`${SCRATCH}/s${st.n}/try/repo/${f.file}`, f.fn, `${SCRATCH}/s${st.n}/try/${f.fn}.py`)}\npython3 ${q(EXAMPLES)} ${q(`${PRISTINE}/${f.file}`)} ${q(`${SCRATCH}/s${st.n}/try/repo/${f.file}`)} ${f.fn}\n\`\`\`\nKeep trying readings until one gives every example \`ok\`${(st.specTests || []).length ? ', and run the agreed cases too: ' + st.specTests.map(t => `\`cd ${q(`${SCRATCH}/s${st.n}/try/repo`)} && python3 ${q(t)}\``).join(', ') : ''}. Write down only readings that passed.` : null, '',
     ...extra,
     `Write **five different readings**, each as one complete Python function named \`${f.fn}\`, imports inside it, in its own \`\`\`python block. Never branch on an example's literal input.`,
   ], !a), `readings-${st.n}${round > 1 ? `.${round}` : ''}${a ? `-${a + 1}` : ''}${tag ? `-${tag}` : ''}`, 'Readings', t => (t.match(/```python/g) || []).length >= 2)
@@ -1519,7 +1528,7 @@ async function readings(st, f, evidence, round, change) {
   // An agent that saved its reading under another name in the folder still has it measured:
   // the newest file there that defines the function stands in. Measured (d17 he10 a3): the agent
   // wrote reading1.py ... impls/reading5.py and never the file it was given.
-  const verify = EXAMPLES && PRISTINE ? `mkdir -p ${q(tryDir + '/repo')} && cp -R ${q(BASE)}/. ${q(tryDir + '/repo')}/
+  const verify = EXAMPLES && PRISTINE ? `mkdir -p ${q(tryDir + '/repo')} && ${copyTree(BASE, tryDir + '/repo')}
 [ -s ${q(tried)} ] || { alt=$(find ${q(tryDir)} -name '*.py' -not -path '*/repo/*' -not -path '*/__pycache__/*' -print0 2>/dev/null | xargs -0 grep -l ${q(`def ${f.fn}(`)} 2>/dev/null | xargs ls -t 2>/dev/null | head -1); [ -n "$alt" ] && cp "$alt" ${q(tried)} && echo "using $alt"; }
 if [ -s ${q(tried)} ]; then
 ${replaceCommand(`${tryDir}/repo/${f.file}`, f.fn, tried)}
@@ -1574,7 +1583,7 @@ async function merge(st, results, strategy) {
   const runIt = code ? [
     '## How to test each candidate',
     `1. Pool every \`## Tests\` file below.`,
-    `2. For candidate N: \`rm -rf ${q(`${SCRATCH}/m${st.n}/cN`)} && mkdir -p ${q(`${SCRATCH}/m${st.n}/cN`)} && cp -R ${q(BASE)} ${q(`${SCRATCH}/m${st.n}/cN/repo`)} && chmod -R u+w ${q(`${SCRATCH}/m${st.n}/cN`)}\`, then put the candidate in place - ` +
+    `2. For candidate N: \`rm -rf ${q(`${SCRATCH}/m${st.n}/cN`)} && mkdir -p ${q(`${SCRATCH}/m${st.n}/cN`)} && mkdir -p ${q(`${SCRATCH}/m${st.n}/cN/repo`)} && ${copyTree(BASE, `${SCRATCH}/m${st.n}/cN/repo`)} && chmod -R u+w ${q(`${SCRATCH}/m${st.n}/cN`)}\`, then put the candidate in place - ` +
       (f ? `its function, with:\n\`\`\`bash\n${replaceCommand(`${SCRATCH}/m${st.n}/cN/repo/${f.file}`, f.fn, 'CANDIDATE_FUNCTION_FILE')}\n\`\`\`` : `copy the candidate's own folder over it: \`cp -R CANDIDATE_REPO/. ${q(`${SCRATCH}/m${st.n}/cN/repo`)}/\`, where CANDIDATE_REPO is the \`repo\` folder under its \`## Change\`.`),
     f && EXAMPLES && PRISTINE ? `3. **Docstring examples first:** \`python3 ${q(EXAMPLES)} ${q(`${PRISTINE}/${f.file}`)} ${q(`${SCRATCH}/m${st.n}/cN/repo/${f.file}`)} ${f.fn}\`. A candidate that fails any example loses to one that passes them all, whatever the pooled tests say.` : null,
     `${f && EXAMPLES && PRISTINE ? 4 : 3}. Run every pooled tests file from \`${SCRATCH}/m${st.n}/cN/repo\`, count the passes, and keep the candidate that passes most.`,
@@ -1653,7 +1662,7 @@ function testCopy(st, d, bare) {
   const f = functionOf(st)
   const c = `${SCRATCH}/c${st.n}`
   const make = f && d.change
-    ? `rm -rf ${q(c)} && mkdir -p ${q(c)} && cp -R ${q(BASE)}/. ${q(c)}/ && ${replaceCommand(`${c}/${f.file}`, f.fn, d.change)}`
+    ? `rm -rf ${q(c)} && mkdir -p ${q(c)} && ${copyTree(BASE, c)} && ${replaceCommand(`${c}/${f.file}`, f.fn, d.change)}`
     : d.dir ? `rm -rf ${q(c)} && mkdir -p ${q(c)} && cp -R ${q(d.dir + '/repo')}/. ${q(c)}/` : null
   if (bare) return make
   return make ? `## Test it in a copy holding the change - never in the project\n\`\`\`bash\n${make}\n\`\`\`\nThen run everything from \`${c}\`.` : null
@@ -2374,7 +2383,7 @@ const skipWriter = hard && allCode && changeNs.length > 0
 // never imported again - every check failed on an IndentationError.
 const writerRuns = !sectionMode && !codeOnly && !skipWriter && !ended
 const preWriter = `${SCRATCH}/pre-writer`
-if (writerRuns) await runExactly('pre-writer', `rm -rf ${q(preWriter)} && mkdir -p ${q(preWriter)} && rsync -a --exclude .git --exclude __pycache__ ${q(CWD)}/ ${q(preWriter)}/ && echo saved`, 'Assemble')
+if (writerRuns) await runExactly('pre-writer', `rm -rf ${q(preWriter)} && mkdir -p ${q(preWriter)} && rsync -a --exclude .git --exclude __pycache__ --exclude target --exclude node_modules --exclude .claude/worktrees ${q(CWD)}/ ${q(preWriter)}/ && echo saved`, 'Assemble')
 const assembled = sectionMode ? `## Written\n- \`${deliverables[0]}\` - ${sectionsWritten.filter(Boolean).length} of ${plan.subtasks.length} sections`
   : codeOnly || skipWriter ? `## Written\n${applied}${failedChanges.length ? `\n\n**Not in place - make these by hand:** ${failedChanges.map(n => `subtask ${n}`).join(', ')}` : ''}`
   : ended ? null
@@ -2448,7 +2457,7 @@ let repairNote = null
 let reprosLeft = null
 let repaired = []
 const backupDir = `${SCRATCH}/before-fix`
-const takeBackup = () => runExactly('backup', `rm -rf ${q(backupDir)} && mkdir -p ${q(backupDir)} && cp -R ${q(CWD)}/. ${q(backupDir)}/ && echo saved`, 'Final check')
+const takeBackup = () => runExactly('backup', `rm -rf ${q(backupDir)} && mkdir -p ${q(backupDir)} && ${copyTree(CWD, backupDir)} && echo saved`, 'Final check')
 const undo = async why => {
   restored = /undone/.test(await runExactly('undo', `rsync -a --delete --exclude .git ${q(backupDir)}/ ${q(CWD)}/ && echo undone`, 'Final check') || '')
   log(`final repair: ${why}${restored ? ' - undone' : ' - THE UNDO FAILED'}`)
