@@ -142,6 +142,9 @@ plugins (attribution in its `NOTICE`), rewritten for this model in annotated Mar
 | `launchd-services` | Written here (macOS) from past sessions: install, restart only when idle and confirm the new PID, reschedule and inspect per-user launchd services; keep awake or wake for overnight work; a plist writer script |
 | `long-running-jobs` | Written here from past sessions: smoke test and estimate first, background run with a done line, resumable job lists, provenance (command, versions, SHA, diff, hashes), never delete sources or publish without asking |
 | `model-evaluation` | Written here from past sessions: script-graded A/B evals with a held-out split, isolated agent runs, a check that each arm hit its model, Wilson intervals; a resumable runner that saves transcripts to Doc Hub pages |
+| `socially-intelligent-drafting` | Written here from past sessions: emails and messages that read as written by a socially aware person - acknowledge favours and earlier emails, mirror greeting and energy, sign off in the right register, say who pays, never sound stingy or AI-generated, no em dashes |
+| `hiring-pipeline` | Written here from past sessions: people hiring end to end - resumes from email attachments, candidates matched to their work, one rubric for everyone, offer, decline and follow-up emails in the right register |
+| `model-fingerprinting` | Written here from past sessions: fingerprint a model endpoint or compare deployments - sample the API, score against a reference bank, match the user's reasoning effort, respect per-server concurrency, separate "production changed" from "detector changed" |
 
 Claude Code has never heard of them, so the bridge serves them itself
 (always on). It adds them to the listing, after the project's

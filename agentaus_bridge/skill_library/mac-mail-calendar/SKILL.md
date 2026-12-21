@@ -46,6 +46,15 @@ real values first (section 1); never guess them.
   discarded: answer a Save / Don't Save sheet on them with **Don't Save**, never Save.
 - **Read data files with Python, not `while IFS=$'\t' read`.** Bash collapses empty
   tab-separated fields, so the next column (a file name) lands in the Cc field.
+- **Reply-all when the thread has other parties** unless the user says reply. A reply that
+  silently drops the other recipients is a social error (measured: a reply to Jeanette that
+  dropped the rest of the thread had to be redone).
+- **Keep the quoted original in replies.** When replying in Apple Mail, the previous message
+  must stay in the thread; a reply that drops it loses the context the recipient needs.
+- **AppleScript cannot schedule a send.** Mail has no schedule-send in its dictionary. If the
+  user asks for one ("schedule send for 7pm"), save the draft and either set a reminder or
+  schedule the send script with `launchd-services`, and say which you did. Never claim a
+  message is scheduled when it is only drafted.
 
 ## 1. Find the accounts and calendars
 

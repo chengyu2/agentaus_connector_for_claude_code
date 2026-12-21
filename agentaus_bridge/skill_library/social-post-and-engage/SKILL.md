@@ -38,6 +38,15 @@ draft, and re-verify each send with a live search.
 - **Pace sends about 30 seconds apart.** Never more than one send per tab at a time.
 - **Under a teammate's reply, like only.** Do not reply to a colleague's reply on the user's
   behalf.
+- **Every outside interaction deserves a reply.** A comment, mention or quote from outside
+  the team gets an answer (or at least a like) in the right account's voice. Silence is the
+  failure. Check the whole conversation first: if another team member already answered, add
+  to it, do not repeat it.
+- **Keep each account's persona.** When the user runs several accounts (brand, personal,
+  CEO), each has its own voice and remit: the CEO does the banter, the brand account stays
+  on-message, the personal account is warmer. Never post the same text from two accounts.
+- **Tag a troll.** When replying to a hostile or baiting comment, tag the account so the
+  reply reaches their network; the engagement is the point.
 - **Never draw fake UI on images**: no buttons, cursors, arrows pointing at "the link",
   fake play buttons or fake notifications.
 - **When the user says to research in the browser, research in the browser.** Do not use
