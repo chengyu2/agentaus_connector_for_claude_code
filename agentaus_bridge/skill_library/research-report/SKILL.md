@@ -62,7 +62,8 @@ calls is the right trade here; an uncited or wrong claim is not.
    - numbers (prices, market sizes, dates), each needing a dated primary source;
    - history and change over time;
    - the repository or the user's own files, when the question touches them.
-4. Call `TodoWrite` with one item per sub-question plus: claims table, gap round, writer, verification, delivery.
+4. Call `TodoWrite` (or keep the list in your reply text if it is not on your tool list)
+   with one item per sub-question plus: claims table, gap round, writer, verification, delivery.
 
 ### Gather in parallel
 

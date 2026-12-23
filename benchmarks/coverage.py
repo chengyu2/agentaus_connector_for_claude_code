@@ -63,7 +63,8 @@ the failure mode, not the answer.
 
 SYSTEM = (
     "You answer questions about a folder of documents. Search it before you answer, and "
-    "name the specific files you drew on."
+    "name the specific files you drew on. Read each file once; never re-read a file you "
+    "have already read in this turn."
 )
 
 PROMPT = "<task>\n{question}\n</task>\n\n<corpus>{root}</corpus>\n{procedure}"

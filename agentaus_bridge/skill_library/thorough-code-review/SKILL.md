@@ -38,7 +38,8 @@ Each lens has a full reviewer prompt in `references/`.
 
 ## Steps
 
-1. Make a task list with `TodoWrite`: one item per step.
+1. Make a task list with `TodoWrite` (or in your reply text if it is not on your tool
+   list): one item per step. Never spend a turn announcing the tool is missing.
 2. Fix the scope. Use the first line that applies:
    - PR number or URL: `gh pr view <n> --json number,title,body,state,isDraft,author,baseRefName,headRefOid,url`, then `gh pr diff <n>`.
      Bitbucket PR: the `team-repo-pull-requests` skill's Bitbucket reference (`GET` the PR, then its `/diff` with `curl -L`).
@@ -86,6 +87,11 @@ Each lens has a full reviewer prompt in `references/`.
     of the reference file. The subagent cannot see this skill. There is no API or token
     limit on this model: run every lens that applies.
 12. Wait for every result. If a lens errored or returned nothing, relaunch it once.
+    **Do not re-read files you have already read while you wait, and do not re-launch a
+    lens that is still running.** Measured (b1ed5af9): re-reading the same changed files a
+    dozen times and re-launching reviewers "while they run" burned ~85 turns and the user
+    switched models. Read each file once; if you need it again, you have it in the
+    conversation.
 13. Merge into one list. Two findings in the same file within 3 lines about the same
     problem become one finding that names both lenses.
 14. Verify each finding yourself:

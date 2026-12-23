@@ -75,6 +75,18 @@ READ_LIMIT = 40_000
 # runs its own tools internally; these are only the ones a suite offered.
 TOOL_ROUNDS = 6
 
+# A client tool call that repeats the newest identical calls, which all returned the
+# same result, is answered with a correction instead of being run again - the same rule
+# the bridge applies in production (repeat_guard.py). Without it a benchmark measures
+# the loop, not the model: in one measured session (b1ed5af9) Agentaus ran the same
+# Read a dozen times while waiting for reviewers, and the harness ran every one.
+REPEAT_LIMIT = 2
+
+
+def _repeat_key(name: str, arguments: dict) -> str:
+    """What makes a call 'the same': tool name and arguments, ignoring nothing here."""
+    return name + "\x00" + json.dumps(arguments or {}, sort_keys=True, default=str)
+
 
 def _schema(name: str, description: str, properties: dict, required: list) -> dict:
     return {"name": name, "description": description,
@@ -243,6 +255,7 @@ def ask(model: str, prompt: str, *, system: str = "", max_tokens: int = 2048,
     tokens_in = tokens_out = 0
 
     exhausted = False
+    recent: list = []  # (key, result) of client calls, for the repeat guard below
     for _round in range(TOOL_ROUNDS + 1):
         request = urllib.request.Request(BRIDGE, data=json.dumps(body).encode(),
                                          headers=headers)
@@ -275,17 +288,29 @@ def ask(model: str, prompt: str, *, system: str = "", max_tokens: int = 2048,
             exhausted = True
             break
 
+        results = []
+        for call in wanted:
+            key = _repeat_key(call.get("name") or "", call.get("input") or {})
+            tail = recent[-REPEAT_LIMIT:]
+            if (len(tail) == REPEAT_LIMIT
+                    and all(k == key for k, _ in tail)
+                    and len({r for _, r in tail}) == 1):
+                # Same call, same result, REPEAT_LIMIT times in a row: refuse it, as the
+                # bridge does in production. Running it again measures the loop.
+                results.append({"type": "tool_result",
+                                "tool_use_id": call.get("id") or "",
+                                "content": "Not run: repeated call. Do not run this again."})
+            else:
+                result = _run_client_tool(call.get("name") or "",
+                                          call.get("input") or {}, root)
+                recent.append((key, result))
+                results.append({"type": "tool_result",
+                                "tool_use_id": call.get("id") or "",
+                                "content": result})
+
         body["messages"] = body["messages"] + [
             {"role": "assistant", "content": content},
-            {"role": "user", "content": [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": call.get("id") or "",
-                    "content": _run_client_tool(call.get("name") or "",
-                                                call.get("input") or {}, root),
-                }
-                for call in wanted
-            ]},
+            {"role": "user", "content": results},
         ]
 
     # Only the last round is the answer. Earlier rounds are narration before a tool call,

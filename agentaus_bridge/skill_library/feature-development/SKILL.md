@@ -30,7 +30,8 @@ Decide once, at the start, and write the answer down.
 
 ### Phase 1 - Discovery
 
-1. Call `TodoWrite` with one item per phase: Discovery, Exploration, Questions, Architecture, Implementation, Review, Summary.
+1. Call `TodoWrite` (or keep the list in your reply text if it is not on your tool list)
+   with one item per phase: Discovery, Exploration, Questions, Architecture, Implementation, Review, Summary.
 2. Write a feature statement of 2-4 sentences: the problem, what the feature does, constraints, and how you will know it works.
 3. If you cannot write the "how you will know it works" sentence → **GATE**: ask what problem it solves, what it should do, and what constraints apply.
 4. Done when the statement is written and every guess in it is listed as an assumption.
@@ -72,7 +73,8 @@ Decide once, at the start, and write the answer down.
 ### Phase 5 - Implementation
 
 1. Do not start without Phase 4's approval or its written assumption.
-2. Use `TodoWrite` to replace the Implementation item with the blueprint's build steps, one item each.
+2. Use `TodoWrite` (or your reply-text list) to replace the Implementation item with the
+   blueprint's build steps, one item each.
 3. `Read` a file before you `Edit` it. Copy the codebase's naming, error handling, imports and test style.
 4. One build step at a time. After each, run the narrowest check that exists: its tests, a type check, a lint, or an import.
 5. Add the tests the blueprint names. Find the test command in `README`, `package.json`, `pyproject.toml`, `Makefile` or CI config, and run it.
@@ -97,7 +99,7 @@ Decide once, at the start, and write the answer down.
 
 ### Phase 7 - Summary
 
-1. Mark every todo complete with `TodoWrite`.
+1. Mark every todo complete with `TodoWrite` (or your reply-text list).
 2. Take the file list from `git status --porcelain`, not from memory.
 3. Report:
 

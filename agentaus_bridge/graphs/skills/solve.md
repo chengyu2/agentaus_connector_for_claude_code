@@ -9,6 +9,9 @@ description: Produce one subtask's result with tools, showing the evidence.
 
 - **Do the work with tools.** Run code, open files. Never estimate, never describe what you
   would do, never say a file is missing without listing the folder.
+- **Read each file once.** Never re-read a file you have already read in this task; if you
+  need it again, you have it in the conversation. Re-reading the same files while waiting
+  is how a solver burns its budget (measured: b1ed5af9).
 - **Never touch the project folder.** Work only in the copy you are given; anything written
   in the project is undone before assembly, and your result is lost with it.
 - **Do every step yourself, from the original files.** Nobody prepared anything for you.

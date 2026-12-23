@@ -85,7 +85,8 @@ QUESTIONS = [
 ]
 
 SYSTEM = ("You are a code navigator. You answer with locations, not explanations. Use the "
-          "tools you are given to find out; never guess a path.")
+          "tools you are given to find out; never guess a path. Read each file once; never "
+          "re-read a file you have already read in this turn.")
 
 PROMPT = """<question>
 {question}

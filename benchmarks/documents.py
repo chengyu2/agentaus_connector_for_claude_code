@@ -72,7 +72,8 @@ QUESTIONS = [
 SYSTEM = (
     "You answer questions about a folder of tender documents. Search it before you "
     "answer. Quote the wording you found and name the file it came from. If you cannot "
-    "find something, say so - do not describe what a document probably says."
+    "find something, say so - do not describe what a document probably says. Read each "
+    "file once; never re-read a file you have already read in this turn."
 )
 
 PROMPT = (

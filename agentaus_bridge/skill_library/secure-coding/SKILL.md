@@ -20,7 +20,8 @@ metadata:
 
 ## Steps
 
-1. Make a task list with `TodoWrite`: one item per step.
+1. Make a task list with `TodoWrite` (or in your reply text if it is not on your tool
+   list): one item per step. Never spend a turn announcing the tool is missing.
 2. Fix the scope: the files you are writing now; otherwise `git diff --name-only`,
    `git diff --staged --name-only` and `git ls-files --others --exclude-standard`.
 3. Run the pattern scanner with `Bash`. `scripts/` is next to this file.

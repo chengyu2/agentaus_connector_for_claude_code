@@ -21,14 +21,17 @@ about. An agent can get most individual steps right and still fail the task.
 
 ## Steps
 
-1. **Write the list before the first action.** Call `TodoWrite` with one item per
-   deliverable, in dependency order. The list is shown back to you on later turns, so it
-   is the one part of the plan that cannot fall out of the conversation.
+1. **Write the list before the first action.** If `TodoWrite` is on your tool list, call it
+   with one item per deliverable, in dependency order. If it is not, write the list in your
+   reply text and keep it there. Never spend a turn announcing the tool is missing. The
+   list is shown back to you on later turns, so it is the one part of the plan that cannot
+   fall out of the conversation.
 2. **Read the list at the start of every turn.** The next unfinished item is the next thing you do.
 3. **Work one item at a time.** Mark exactly one item `in_progress`. Attempting several at
    once is the most common way a long task ends half-done.
 4. **Verify the item with a check that measures** (table below), then mark it `completed`.
-5. **Add discovered steps to the list** with `TodoWrite` before doing them. An item never
+5. **Add discovered steps to the list** (with `TodoWrite`, or in your reply text if it is
+   not on your tool list) before doing them. An item never
    recorded is one nobody can see was skipped.
 6. **Do not stop while an item is unfinished.** "I have something to report" is not the
    stopping condition; "nothing is left on the list" is.

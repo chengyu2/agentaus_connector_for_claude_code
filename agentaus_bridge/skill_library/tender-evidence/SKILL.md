@@ -28,7 +28,8 @@ was the correct result.
 
 ## Steps
 
-1. **Call `TodoWrite`** with one item per section of the draft, plus "Extract" and "Report".
+1. **Call `TodoWrite`** (or keep the list in your reply text if it is not on your tool
+   list) with one item per section of the draft, plus "Extract" and "Report".
 2. **Extract each table with its cells intact.** On bridge turns `agentaus_search` and
    `agentaus_zoom` already read `.docx` and `.pdf` with one row per line. Otherwise convert:
 

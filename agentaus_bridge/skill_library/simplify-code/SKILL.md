@@ -24,7 +24,8 @@ raised, the same public names and signatures, and the same output and logging.
 
 ## Steps
 
-1. Make a task list with `TodoWrite`: one item per step.
+1. Make a task list with `TodoWrite` (or in your reply text if it is not on your tool
+   list): one item per step. Never spend a turn announcing the tool is missing.
 2. Fix the scope. Use the first line that applies:
    - The user named files, functions or lines: exactly those.
    - You edited files earlier in this conversation: those edits.
